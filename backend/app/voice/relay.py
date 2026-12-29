@@ -22,7 +22,8 @@ router = APIRouter()
 
 def _ws_public_url(ws: WebSocket) -> str:
     if settings.public_base_url:
-        return re.sub(r"^http", "ws", settings.public_base_url) + "/twilio/relay"
+        base = settings.public_base_url.rstrip("/")
+        return re.sub(r"^http", "ws", base) + "/twilio/relay"
     return re.sub(r"^ws://", "wss://", str(ws.url))
 
 
@@ -33,7 +34,23 @@ def _authorized(ws: WebSocket) -> bool:
     return valid_twilio_signature(_ws_public_url(ws), {}, signature, settings.twilio_auth_token)
 
 
-async def _process_turn(ws: WebSocket, call_sid: str, text: str) -> None:
+def _mark_last_assistant_interrupted(db, call_sid: str, heard: str) -> None:
+    """Twilio can interrupt TTS after the server finished streaming a reply."""
+    session = get_or_create_session(db, call_sid)
+    transcript = list(session.transcript or [])
+    if not transcript or transcript[-1].get("role") != "assistant":
+        return
+    if heard:
+        transcript[-1] = {**transcript[-1], "text": heard, "interrupted": True}
+    else:
+        transcript.pop()
+    session.transcript = transcript
+    db.commit()
+
+
+async def _process_turn(
+    ws: WebSocket, call_sid: str, text: str, ctx: dict[str, object]
+) -> None:
     db = SessionLocal()
     sent: list[str] = []
     try:
@@ -59,11 +76,15 @@ async def _process_turn(ws: WebSocket, call_sid: str, text: str) -> None:
         await ws.send_json({"type": "text", "token": pending, "last": True})
         sent.append(pending)
         append_turn(db, session, "assistant", "".join(sent))
+        ctx["completed"] = True
     except asyncio.CancelledError:
         try:
-            if sent:
+            heard = ctx.get("heard")
+            partial = heard if isinstance(heard, str) else "".join(sent)
+            if partial:
                 session = get_or_create_session(db, call_sid)
-                append_turn(db, session, "assistant", "".join(sent), interrupted=True)
+                append_turn(db, session, "assistant", partial, interrupted=True)
+                ctx["interrupted_recorded"] = True
         except Exception:
             logger.exception("failed to persist interrupted turn")
         raise
@@ -97,16 +118,18 @@ async def relay_websocket(ws: WebSocket) -> None:
 
     call_sid: str | None = None
     active_task: asyncio.Task | None = None
+    active_ctx: dict[str, object] | None = None
 
     async def cancel_active() -> None:
         nonlocal active_task
-        if active_task is not None and not active_task.done():
-            active_task.cancel()
+        task = active_task
+        active_task = None
+        if task is not None and not task.done():
+            task.cancel()
             try:
-                await active_task
+                await task
             except (asyncio.CancelledError, Exception):
                 pass
-        active_task = None
 
     try:
         while True:
@@ -137,9 +160,22 @@ async def relay_websocket(ws: WebSocket) -> None:
                 if not call_sid or not text:
                     continue
                 await cancel_active()
-                active_task = asyncio.create_task(_process_turn(ws, call_sid, text))
+                active_ctx = {"heard": None, "completed": False}
+                active_task = asyncio.create_task(_process_turn(ws, call_sid, text, active_ctx))
             elif kind == "interrupt":
+                ctx = active_ctx
+                active_ctx = None
+                heard = message.get("utteranceUntilInterrupt")
+                heard = heard if isinstance(heard, str) else ""
+                if ctx is not None:
+                    ctx["heard"] = heard
                 await cancel_active()
+                if call_sid and ctx is not None and ctx.get("completed"):
+                    try:
+                        with SessionLocal() as db:
+                            _mark_last_assistant_interrupted(db, call_sid, heard)
+                    except Exception:
+                        logger.exception("failed to record completed-turn interrupt")
             elif kind in {"dtmf", "error", "info"}:
                 logger.info("relay message %s", kind)
     except Exception:
