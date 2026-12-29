@@ -18,6 +18,8 @@ _AFFIRM = re.compile(
 _NEG_START = re.compile(
     r"^(no|nope|not|wrong|incorrect|actually|wait|change|correction|that's wrong|thats wrong|not accurate)\b"
 )
+_CORRECTION_START = re.compile(r"^(actually|wait|hold on|sorry|correction|let me correct|change)\b")
+_BARE_NO = re.compile(r"^(no|nope)\b")
 _UNKNOWN = re.compile(
     r"^(i don'?t know|i do not know|not sure|unsure|i can'?t remember|no idea|i don'?t remember)\b"
 )
@@ -181,7 +183,11 @@ def apply_correction(fields: dict, text: str) -> None:
         fields["category"] = category
         changed = True
     if not changed:
-        fields["description"] = text.strip()
+        bare = _CORRECTION_START.sub("", text.strip(), count=1).strip(" .,!?")
+        if bare and not re.fullmatch(
+            r"(yes|yeah|yep|yup|no|nope|ok|okay|right|correct|wrong|not really)", bare, re.I
+        ):
+            fields["description"] = text.strip()
 
 
 def _add_skipped(state: dict, field: str) -> None:
@@ -268,6 +274,16 @@ class HeuristicAgent:
         asked = state.get("asked_field")
         if asked and is_unknown(text):
             _add_skipped(state, asked)
+            state["asked_field"] = None
+            toolbox.persist()
+            return _advance(toolbox)
+
+        low = text.lower().strip(" .!,")
+        if asked and (
+            _CORRECTION_START.match(low) or (asked != "ongoing_status" and _BARE_NO.match(low))
+        ):
+            # Barge-in correction answers a different question; keep the pending one open.
+            apply_correction(fields, text)
             state["asked_field"] = None
             toolbox.persist()
             return _advance(toolbox)
