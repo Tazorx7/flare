@@ -129,6 +129,7 @@ The voice webhook validates the Twilio signature, returns TwiML, and the relay s
 
 - The model never touches SQL; it can only call the validated toolset (`get_incident_categories`, `validate_location`, `propose_report`, `save_pending_incident`, `find_related_incidents`, `get_submission_reference`).
 - `save_pending_incident` refuses to save before a caller turn has answered the read-back summary, and reports conflicting persistence failures as **not saved**.
+- Every LLM turn receives an authoritative session-state snapshot (collected fields, pending `proposal_id`, saved reference) and interrupted assistant turns are labelled as heard-only, so barge-in or reconnect never loses collected context.
 - Caller phone numbers are stored only as a keyed hash; transcripts stay behind reviewer auth.
 - Every report starts `PENDING_REVIEW`. Review decisions are recorded with reviewer identity, note and timestamp.
 - Related reports are suggestions only; relations never merge records or claim causation.
