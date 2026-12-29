@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+node_modules/
+frontend/dist/
+.backend.pid
+*.log
+
+# Internal / non-repo docs
+FLARE_PRD.md
+START_HERE.txt
+NOTICE
