@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import settings
 from app.main import app
 from app.models import CallSession, Incident
+from app.security import twilio_signature
 
 
 def _wait_for(predicate, timeout=5.0):
@@ -75,6 +76,17 @@ def test_relay_ignores_partial_prompts_and_wrong_signature(monkeypatch):
     ):
         pass
 
+    monkeypatch.setattr(settings, "validate_twilio_signature", True)
+    monkeypatch.setattr(settings, "public_base_url", "https://flare.example.com/")
+    signature = twilio_signature(
+        "wss://flare.example.com/twilio/relay", {}, "test-auth-token"
+    )
+    with (
+        TestClient(app) as client,
+        client.websocket_connect("/twilio/relay", headers={"X-Twilio-Signature": signature}) as ws,
+    ):
+        ws.send_json({"type": "setup", "callSid": "CA-signed-1"})
+
     monkeypatch.setattr(settings, "validate_twilio_signature", False)
     with TestClient(app) as client, client.websocket_connect("/twilio/relay") as ws:
         ws.send_json({"type": "setup", "callSid": "CA-partial-1"})
@@ -107,7 +119,8 @@ def test_interrupt_cancels_turn_and_preserves_partial_text(db, monkeypatch):
         ws.send_json({"type": "prompt", "voicePrompt": "Slow question", "last": True})
         first = ws.receive_json()
         assert first == {"type": "text", "token": "One ", "last": False}
-        ws.send_json({"type": "interrupt"})
+        # Twilio's heard-text wins over what the server merely sent.
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": "One"})
 
         def interrupted_saved():
             db.expire_all()
@@ -129,9 +142,49 @@ def test_interrupt_cancels_turn_and_preserves_partial_text(db, monkeypatch):
         )
         interrupted = [turn for turn in session.transcript if turn.get("interrupted")]
         assert len(interrupted) == 1
-        assert interrupted[0]["text"] == "One "
+        assert interrupted[0]["text"] == "One"
 
         # The socket is still usable after interruption.
         ws.send_json({"type": "prompt", "voicePrompt": "Again", "last": True})
         second = ws.receive_json()
         assert second["type"] == "text"
+
+
+class _QuickAgent:
+    async def stream(self, toolbox, transcript):
+        yield "All done now."
+
+
+def test_interrupt_during_tts_after_server_finished_truncates_transcript(db, monkeypatch):
+    quick = _QuickAgent()
+    monkeypatch.setattr("app.voice.relay.get_agent", lambda settings: quick)
+
+    with TestClient(app) as client, client.websocket_connect("/twilio/relay") as ws:
+        ws.send_json({"type": "setup", "callSid": "CA-interrupt-2"})
+        ws.send_json({"type": "prompt", "voicePrompt": "Quick question", "last": True})
+        assert read_turn(ws) == "All done now."
+
+        def last_assistant():
+            db.expire_all()
+            session = (
+                db.query(CallSession)
+                .filter(CallSession.twilio_call_sid == "CA-interrupt-2")
+                .one_or_none()
+            )
+            if session is None:
+                return {}
+            assistants = [turn for turn in session.transcript if turn["role"] == "assistant"]
+            return assistants[-1] if assistants else {}
+
+        assert _wait_for(lambda: last_assistant().get("text") == "All done now.")
+        time.sleep(0.1)  # let the task mark itself completed
+        ws.send_json({"type": "interrupt", "utteranceUntilInterrupt": "All done"})
+        assert _wait_for(lambda: last_assistant().get("interrupted") is True)
+        assert last_assistant()["text"] == "All done"
+        session = (
+            db.query(CallSession).filter(CallSession.twilio_call_sid == "CA-interrupt-2").one()
+        )
+        assert [turn["role"] for turn in session.transcript] == ["user", "assistant"]
+
+        ws.send_json({"type": "prompt", "voicePrompt": "One more", "last": True})
+        assert read_turn(ws) == "All done now."
