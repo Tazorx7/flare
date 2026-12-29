@@ -1,0 +1,442 @@
+import { FormEvent, useCallback, useEffect, useState } from 'react'
+import {
+  Decision,
+  IncidentDetail,
+  IncidentSummary,
+  RelatedIncident,
+  clearSession,
+  getIncident,
+  getRelated,
+  listIncidents,
+  login,
+  storedEmail,
+  storedToken,
+  submitReview,
+} from './api'
+
+const STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: 'All' },
+  { value: 'PENDING_REVIEW', label: 'Pending review' },
+  { value: 'NEEDS_INFORMATION', label: 'Needs info' },
+  { value: 'VERIFIED', label: 'Verified' },
+  { value: 'REJECTED', label: 'Rejected' },
+]
+
+const STATUS_LABELS: Record<string, string> = {
+  PENDING_REVIEW: 'Pending review',
+  UNDER_REVIEW: 'Under review',
+  VERIFIED: 'Verified',
+  REJECTED: 'Rejected',
+  NEEDS_INFORMATION: 'Needs information',
+}
+
+const DECISION_OPTIONS: { value: Decision; label: string; hint: string }[] = [
+  { value: 'verified', label: 'Verify', hint: 'Recorded as reviewed and credible' },
+  { value: 'needs_information', label: 'Needs info', hint: 'Follow up before deciding' },
+  { value: 'rejected', label: 'Reject', hint: 'Not a valid or actionable report' },
+]
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.replaceAll('_', ' ').toLowerCase()
+}
+
+function statusClass(status: string): string {
+  return `pill status-${status.toLowerCase()}`
+}
+
+function Login({ onSuccess }: { onSuccess: () => void }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await login(email, password)
+      onSuccess()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign in failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <form className="login-card" onSubmit={handleSubmit}>
+        <div className="brand-mark">Flare</div>
+        <h1>Reviewer sign in</h1>
+        <p className="muted">
+          Reports stay unverified until a human reviewer inspects them.
+        </p>
+        <label>
+          Email
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            required
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </label>
+        {error && <div className="error-banner">{error}</div>}
+        <button className="primary" type="submit" disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </main>
+  )
+}
+
+function Detail({
+  incident,
+  related,
+  onReviewed,
+  onClose,
+}: {
+  incident: IncidentDetail
+  related: RelatedIncident[]
+  onReviewed: (updated: IncidentDetail) => void
+  onClose: () => void
+}) {
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setNote('')
+    setError(null)
+  }, [incident.id])
+
+  async function review(decision: Decision) {
+    setBusy(true)
+    setError(null)
+    try {
+      const updated = await submitReview(incident.id, decision, note)
+      setNote('')
+      onReviewed(updated)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Review failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const fields: { label: string; value: string }[] = [
+    { label: 'Category', value: incident.category_label },
+    { label: 'Location', value: incident.location_text || '—' },
+    { label: 'Observed', value: formatDate(incident.observed_at) },
+    { label: 'Still happening', value: incident.ongoing_status },
+    { label: 'Impact observed', value: incident.impact_observed || '—' },
+    {
+      label: 'Evidence available',
+      value:
+        incident.evidence_available === null
+          ? 'Not stated'
+          : incident.evidence_available
+            ? 'Yes'
+            : 'No',
+    },
+    {
+      label: 'Follow-up requested',
+      value:
+        incident.follow_up_preference === null
+          ? 'Not stated'
+          : incident.follow_up_preference
+            ? 'Yes'
+            : 'No',
+    },
+  ]
+
+  return (
+    <section className="detail" aria-label="Incident detail">
+      <header className="detail-head">
+        <div>
+          <div className="eyebrow">{incident.reference}</div>
+          <h2>{incident.category_label}</h2>
+          <div className="detail-meta">
+            <span className={statusClass(incident.status)}>{statusLabel(incident.status)}</span>
+            <span className="muted">Received {formatDate(incident.created_at)}</span>
+          </div>
+        </div>
+        <button className="ghost" onClick={onClose}>
+          Close
+        </button>
+      </header>
+
+      <div className="detail-body">
+        <blockquote className="description">{incident.description}</blockquote>
+
+        {incident.missing_fields.length > 0 && (
+          <div className="notice warn">
+            <strong>Missing information:</strong>{' '}
+            {incident.missing_fields.map((field) => field.replaceAll('_', ' ')).join(', ')}
+          </div>
+        )}
+
+        <h3>Extracted fields</h3>
+        <dl className="field-grid">
+          {fields.map((field) => (
+            <div key={field.label}>
+              <dt>{field.label}</dt>
+              <dd>{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <h3>Call transcript</h3>
+        {incident.transcript.length === 0 ? (
+          <p className="muted">No transcript was recorded for this report.</p>
+        ) : (
+          <ol className="transcript">
+            {incident.transcript.map((turn, index) => (
+              <li key={index} className={turn.role === 'user' ? 'turn caller' : 'turn agent'}>
+                <div className="turn-meta">
+                  <span>{turn.role === 'user' ? 'Caller' : 'Flare agent'}</span>
+                  <time>{formatDate(turn.at)}</time>
+                  {turn.interrupted && <span className="pill status-under_review">interrupted</span>}
+                </div>
+                <p>{turn.text}</p>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        <h3>Possibly related reports</h3>
+        <p className="muted small">
+          Suggestions only. Reports are never merged automatically.
+        </p>
+        {related.length === 0 ? (
+          <p className="muted">No related reports above the similarity threshold.</p>
+        ) : (
+          <ul className="related-list">
+            {related.map((item) => (
+              <li key={item.id}>
+                <div className="related-head">
+                  <strong>{item.reference}</strong>
+                  <span className={statusClass(item.status)}>{statusLabel(item.status)}</span>
+                  <span className="muted small">
+                    {Math.round(item.similarity * 100)}% match · {item.relation_type}
+                  </span>
+                </div>
+                <p>{item.description}</p>
+                <div className="muted small">
+                  {item.category_label} · {item.location_text}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <h3>Review</h3>
+        {incident.review_actions.length > 0 && (
+          <ul className="history">
+            {incident.review_actions.map((action, index) => (
+              <li key={index}>
+                <strong>{action.decision.replaceAll('_', ' ')}</strong> by {action.reviewer}
+                <span className="muted small"> · {formatDate(action.created_at)}</span>
+                {action.note && <p>{action.note}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <label className="note-field">
+          Review note
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={3}
+            placeholder="What did you check, and why is this the right decision?"
+          />
+        </label>
+        {error && <div className="error-banner">{error}</div>}
+        <div className="review-actions">
+          {DECISION_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              className={`decision decision-${option.value}`}
+              onClick={() => review(option.value)}
+              disabled={busy}
+              title={option.hint}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export default function App() {
+  const [authenticated, setAuthenticated] = useState<boolean>(() => Boolean(storedToken()))
+  const [email] = useState<string | null>(() => storedEmail())
+  const [statusFilter, setStatusFilter] = useState('PENDING_REVIEW')
+  const [incidents, setIncidents] = useState<IncidentSummary[]>([])
+  const [listError, setListError] = useState<string | null>(null)
+  const [loadingList, setLoadingList] = useState(false)
+  const [selected, setSelected] = useState<IncidentDetail | null>(null)
+  const [related, setRelated] = useState<RelatedIncident[]>([])
+  const [detailError, setDetailError] = useState<string | null>(null)
+
+  const refreshList = useCallback(async () => {
+    setLoadingList(true)
+    setListError(null)
+    try {
+      setIncidents(await listIncidents(statusFilter))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not load reports'
+      setListError(message)
+      if (!storedToken()) setAuthenticated(false)
+    } finally {
+      setLoadingList(false)
+    }
+  }, [statusFilter])
+
+  useEffect(() => {
+    if (authenticated) void refreshList()
+  }, [authenticated, refreshList])
+
+  async function openIncident(id: string) {
+    setDetailError(null)
+    setRelated([])
+    try {
+      const detail = await getIncident(id)
+      setSelected(detail)
+      try {
+        setRelated(await getRelated(id))
+      } catch {
+        setRelated([])
+      }
+    } catch (err) {
+      setDetailError(err instanceof Error ? err.message : 'Could not load report')
+    }
+  }
+
+  function handleReviewed(updated: IncidentDetail) {
+    setSelected(updated)
+    void refreshList()
+  }
+
+  function signOut() {
+    clearSession()
+    setAuthenticated(false)
+    setSelected(null)
+    setIncidents([])
+  }
+
+  if (!authenticated) {
+    return <Login onSuccess={() => setAuthenticated(true)} />
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark small">Flare</span>
+          <span className="muted small">Incident review</span>
+        </div>
+        <div className="topbar-right">
+          <span className="muted small">{email}</span>
+          <button className="ghost" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <div className={`workspace ${selected ? 'has-detail' : ''}`}>
+        <aside className="queue">
+          <div className="queue-head">
+            <h1>Reports</h1>
+            <button className="ghost" onClick={() => void refreshList()} disabled={loadingList}>
+              {loadingList ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          <div className="filters" role="tablist" aria-label="Filter by status">
+            {STATUS_FILTERS.map((filter) => (
+              <button
+                key={filter.value}
+                role="tab"
+                aria-selected={statusFilter === filter.value}
+                className={statusFilter === filter.value ? 'filter active' : 'filter'}
+                onClick={() => setStatusFilter(filter.value)}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
+          {listError && <div className="error-banner">{listError}</div>}
+          {detailError && <div className="error-banner">{detailError}</div>}
+          {incidents.length === 0 && !loadingList ? (
+            <p className="empty muted">No reports in this view.</p>
+          ) : (
+            <ul className="incident-list">
+              {incidents.map((incident) => (
+                <li key={incident.id}>
+                  <button
+                    className={selected?.id === incident.id ? 'incident-card selected' : 'incident-card'}
+                    onClick={() => void openIncident(incident.id)}
+                  >
+                    <div className="card-top">
+                      <span className="eyebrow">{incident.reference}</span>
+                      <span className={statusClass(incident.status)}>
+                        {statusLabel(incident.status)}
+                      </span>
+                    </div>
+                    <div className="card-category">{incident.category_label}</div>
+                    <p className="card-description">{incident.description}</p>
+                    <div className="card-meta muted small">
+                      {incident.location_text} · {formatDate(incident.created_at)}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+
+        <main className="detail-pane">
+          {selected ? (
+            <Detail
+              incident={selected}
+              related={related}
+              onReviewed={handleReviewed}
+              onClose={() => setSelected(null)}
+            />
+          ) : (
+            <div className="empty-detail muted">
+              <div className="brand-mark large">Flare</div>
+              <p>Select a report to inspect the transcript and review it.</p>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
