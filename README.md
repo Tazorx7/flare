@@ -1,8 +1,167 @@
-# Flare — PRD package
+# Flare
 
-This archive contains the product requirements document for **Flare**, a voice-first environmental incident reporting and intelligence system.
+Voice-first environmental incident reporting for communities. A caller dials a US local number, describes what they observed to a Twilio ConversationRelay voice agent, confirms a read-back summary, and the report is stored as `PENDING_REVIEW` for a human reviewer. Flare never presents a report as verified and never merges reports automatically.
 
-- `FLARE_PRD.md` — Full product requirements document, architecture, technology stack, roadmap, testing and demo direction.
-- `START_HERE.txt` — Short orientation and important implementation cautions.
+## Architecture
 
-This is a planning document, not a completed implementation. Verify current Twilio country/number availability, current provider model availability, hackathon rules, and ownership/reuse permissions before building or submitting.
+```text
+Caller → Twilio Voice → ConversationRelay (STT/TTS + turn handling)
+       → FastAPI WebSocket (/twilio/relay)
+       → Agent (OpenAI-compatible LLM + validated tools, or deterministic local fallback)
+       → PostgreSQL + PostGIS (incidents, call sessions, relations, review audit)
+       → Reviewer API + React/TypeScript reviewer UI (/review)
+```
+
+| Layer | Choice |
+|---|---|
+| Backend | Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, psycopg3, GeoAlchemy2 |
+| Data | PostgreSQL 16 + PostGIS 3.4 |
+| Agent | `OpenAICompatibleAgent` when `LLM_API_KEY` is set; `HeuristicAgent` otherwise |
+| Related incidents | Deterministic local lexical embeddings (`hashed-words-v1`, 384-d) + PostGIS proximity |
+| Reviewer UI | React 19 + TypeScript + Vite, plain CSS (served from FastAPI at `/review`) |
+
+## Repository layout
+
+```text
+backend/
+  app/
+    agent/          # prompts, tools, heuristic + OpenAI-compatible agents
+    api/            # auth and reviewer endpoints
+    voice/          # Twilio Voice webhook + ConversationRelay WebSocket
+    alembic/        # migrations (initial schema)
+    config.py       # env settings
+    db.py           # engine/session
+    models.py       # ORM models
+    schemas.py      # Pydantic schemas and status mappings
+    security.py     # Twilio signature, bearer tokens, caller hashing
+    services.py     # sessions, incidents, review, relations
+    intelligence.py # embeddings and related-incident scoring
+    main.py         # app wiring + /review static mount
+  tests/            # tools, heuristic, security, API, relay flow + interruption
+  Dockerfile
+frontend/           # reviewer UI (login, queue, detail, review actions)
+scripts/            # local ConversationRelay call simulator
+.github/workflows/  # CI: backend lint + tests, frontend build
+docker-compose.yml
+```
+
+## Quickstart (local dev)
+
+Prerequisites: `uv`, Node 24+, PostgreSQL 16 + PostGIS (or Podman/Docker).
+
+```bash
+# 1. Database
+podman run -d --name flare-db \
+  -e POSTGRES_USER=flare -e POSTGRES_PASSWORD=flare_dev -e POSTGRES_DB=flare \
+  -p 127.0.0.1:55432:5432 docker.io/postgis/postgis:16-3.4
+
+# 2. Environment
+cp .env.example .env    # adjust values as needed
+
+# 3. Backend
+cd backend
+uv sync
+uv run alembic -c alembic.ini upgrade head
+uv run uvicorn app.main:app --reload --port 8000
+
+# 4. Frontend (separate terminal)
+cd frontend
+npm install
+npm run dev             # http://localhost:5173/review/ (proxies /api to :8000)
+```
+
+Without `LLM_API_KEY`, the deterministic `HeuristicAgent` runs the same validated tools and asks one question at a time. For the production-style single-server setup, `npm run build` outputs `frontend/dist`, which `backend/app/main.py` mounts at `/review`.
+
+### Try a call without Twilio
+
+With the backend running and `TWILIO_VALIDATE_SIGNATURE=false` (default when no auth token is set):
+
+```bash
+uv run --project backend python scripts/simulate_call.py
+# or interactive:
+uv run --project backend python scripts/simulate_call.py --interactive
+```
+
+The script plays a caller through the ConversationRelay protocol (`setup`, `prompt`, `interrupt`).
+
+### Reviewer UI
+
+Open `http://127.0.0.1:8000/review/` (after `npm run build`) or `http://localhost:5173/review/` in dev. Sign in with `REVIEWER_EMAIL` / `REVIEWER_PASSWORD`. Pending reports show the caller's transcript, extracted fields, missing information, candidate related reports, and actions: **Verify**, **Needs info**, **Reject** with a note.
+
+## Environment
+
+All variables are documented in `.env.example`. Key ones:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL DSN (`postgresql+psycopg://…`) |
+| `PUBLIC_BASE_URL` | Public HTTPS origin Twilio calls; used for TwiML WebSocket URL and signature checks |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials |
+| `TWILIO_VALIDATE_SIGNATURE` | Verify `X-Twilio-Signature` on the voice webhook and relay socket |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference; leave key empty for local fallback |
+| `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET`, `REVIEWER_TOKEN_TTL_SECONDS` | Single-reviewer auth |
+| `RELATED_SIMILARITY_THRESHOLD`, `RELATED_NEARBY_KM` | Relation suggestion thresholds |
+
+## Twilio setup
+
+1. Expose the API over HTTPS with WebSocket support (e.g. a tunnel in development) and set `PUBLIC_BASE_URL` to that origin.
+2. In Twilio Console, point the phone number's **A call comes in** webhook to `https://<host>/twilio/voice` (HTTP POST).
+3. Fill `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`.
+4. Call the number. `<ConversationRelay>` is configured with `interruptible="any"`, `welcomeGreeting`, `applicationReconnect="true"` and domain `hints`.
+
+The voice webhook validates the Twilio signature, returns TwiML, and the relay socket handles `setup`, `prompt`, `interrupt` and close events. Interrupted assistant turns are cancelled and any already-spoken partial text is stored with `interrupted: true`. Retries reuse the proposal idempotency key, so a caller can never create duplicate incidents from the same confirmed summary.
+
+## API
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/health` | none | Liveness check |
+| `POST` | `/twilio/voice` | Twilio signature | TwiML `<ConversationRelay>` |
+| `WS` | `/twilio/relay` | Twilio signature (when enabled) | ConversationRelay protocol |
+| `POST` | `/api/auth/login` | none | Reviewer login → bearer token |
+| `GET` | `/api/incidents` | reviewer | List reports, optional `?status=` |
+| `POST` | `/api/incidents` | reviewer | Create a report directly |
+| `GET` | `/api/incidents/{id}` | reviewer | Detail incl. transcript and review history |
+| `PATCH` | `/api/incidents/{id}/review` | reviewer | `verified` / `rejected` / `needs_information` + note |
+| `GET` | `/api/incidents/{id}/related` | reviewer | Ranked candidate related reports |
+
+## Guardrails
+
+- The model never touches SQL; it can only call the validated toolset (`get_incident_categories`, `validate_location`, `propose_report`, `save_pending_incident`, `find_related_incidents`, `get_submission_reference`).
+- `save_pending_incident` refuses to save before a caller turn has answered the read-back summary, and reports conflicting persistence failures as **not saved**.
+- Caller phone numbers are stored only as a keyed hash; transcripts stay behind reviewer auth.
+- Every report starts `PENDING_REVIEW`. Review decisions are recorded with reviewer identity, note and timestamp.
+- Related reports are suggestions only; relations never merge records or claim causation.
+
+## Tests & CI
+
+```bash
+cd backend
+uv run ruff check .
+TEST_DATABASE_URL=postgresql+psycopg://flare:flare_dev@127.0.0.1:55432/flare_test uv run pytest -q
+
+cd ../frontend
+npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs on every pull request to `main`: backend lint + full test suite against a PostGIS service container, and frontend typecheck + production build. Feature work goes through pull requests using `.github/pull_request_template.md`.
+
+## Docker / Compose
+
+```bash
+cp .env.example .env
+docker compose up --build      # or: podman-compose up --build
+```
+
+The image builds the reviewer UI, runs Alembic on start, then serves the API and `/review`.
+
+## Known shortcuts
+
+- **Embeddings**: uses a deterministic local lexical hash embedding instead of a MiniLM model; set `embedding_model` accordingly. Related reports remain suggestions only.
+- **Geocoding**: `validate_location` records the caller's wording and leaves coordinates `NULL` rather than inventing them.
+- **Reviewer auth**: one reviewer account with a signed bearer token is sufficient for the hackathon; no user table or password reset.
+- **Styling**: plain CSS rather than Tailwind to keep the frontend build minimal.
+
+## Attribution
+
+The Docker/compose layout, frontend structure and Apache-2.0 license text were adapted from the author's EcoWatch project. See `LICENSE`.
