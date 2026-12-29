@@ -27,17 +27,25 @@ class OpenAICompatibleAgent:
             max_retries=1,
         )
 
-    def _messages(self, transcript: list[dict]) -> list[dict]:
+    def _messages(self, transcript: list[dict], state: dict | None = None) -> list[dict]:
         messages: list[dict] = [
-            {"role": "system", "content": system_prompt(datetime.now(UTC))}
+            {"role": "system", "content": system_prompt(datetime.now(UTC), state)}
         ]
         for turn in transcript[-40:]:
             role = "assistant" if turn.get("role") == "assistant" else "user"
-            messages.append({"role": role, "content": turn.get("text", "")})
+            content = turn.get("text", "")
+            if role == "assistant" and turn.get("interrupted"):
+                heard = content.strip()
+                content = (
+                    f'[Your reply was interrupted by the caller. The caller heard only: "{heard}"]'
+                    if heard
+                    else "[Your reply was interrupted by the caller before they heard anything.]"
+                )
+            messages.append({"role": role, "content": content})
         return messages
 
     async def stream(self, toolbox: Toolbox, transcript: list[dict]) -> AsyncIterator[str]:
-        messages = self._messages(transcript)
+        messages = self._messages(transcript, toolbox.state)
         for _ in range(MAX_TOOL_ROUNDS):
             stream = await self.client.chat.completions.create(
                 model=self.model,
