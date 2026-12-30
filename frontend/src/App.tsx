@@ -296,7 +296,7 @@ function Detail({
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(() => Boolean(storedToken()))
-  const [email] = useState<string | null>(() => storedEmail())
+  const [email, setEmail] = useState<string | null>(() => storedEmail())
   const [statusFilter, setStatusFilter] = useState('PENDING_REVIEW')
   const [incidents, setIncidents] = useState<IncidentSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
@@ -352,7 +352,14 @@ export default function App() {
   }
 
   if (!authenticated) {
-    return <Login onSuccess={() => setAuthenticated(true)} />
+    return (
+      <Login
+        onSuccess={() => {
+          setEmail(storedEmail())
+          setAuthenticated(true)
+        }}
+      />
+    )
   }
 
   return (
