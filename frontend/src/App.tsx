@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Decision,
   IncidentDetail,
@@ -14,13 +14,17 @@ import {
   submitReview,
 } from './api'
 
-const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: '', label: 'All' },
-  { value: 'PENDING_REVIEW', label: 'Pending review' },
-  { value: 'NEEDS_INFORMATION', label: 'Needs info' },
-  { value: 'VERIFIED', label: 'Verified' },
-  { value: 'REJECTED', label: 'Rejected' },
+const STATUS_FILTERS: { value: string; label: string; shortLabel: string }[] = [
+  { value: '', label: 'All', shortLabel: 'All' },
+  { value: 'PENDING_REVIEW', label: 'Pending review', shortLabel: 'Pending' },
+  { value: 'NEEDS_INFORMATION', label: 'Needs info', shortLabel: 'Needs info' },
+  { value: 'VERIFIED', label: 'Verified', shortLabel: 'Verified' },
+  { value: 'REJECTED', label: 'Rejected', shortLabel: 'Rejected' },
 ]
+
+const PULL_THRESHOLD = 56
+const PULL_MAX = 88
+const PULL_REFRESH_HEIGHT = 48
 
 const STATUS_LABELS: Record<string, string> = {
   PENDING_REVIEW: 'Pending review',
@@ -296,7 +300,7 @@ function Detail({
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(() => Boolean(storedToken()))
-  const [email] = useState<string | null>(() => storedEmail())
+  const [email, setEmail] = useState<string | null>(() => storedEmail())
   const [statusFilter, setStatusFilter] = useState('PENDING_REVIEW')
   const [incidents, setIncidents] = useState<IncidentSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
@@ -304,6 +308,9 @@ export default function App() {
   const [selected, setSelected] = useState<IncidentDetail | null>(null)
   const [related, setRelated] = useState<RelatedIncident[]>([])
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [pullDistance, setPullDistance] = useState(0)
+  const [pullState, setPullState] = useState<'idle' | 'pulling' | 'ready' | 'refreshing'>('idle')
+  const queueRef = useRef<HTMLElement | null>(null)
 
   const refreshList = useCallback(async () => {
     setLoadingList(true)
@@ -322,6 +329,81 @@ export default function App() {
   useEffect(() => {
     if (authenticated) void refreshList()
   }, [authenticated, refreshList])
+
+  useEffect(() => {
+    if (!authenticated || selected) {
+      setPullDistance(0)
+      setPullState('idle')
+    }
+  }, [authenticated, selected])
+
+  useEffect(() => {
+    if (!authenticated || selected) return
+    const queue = queueRef.current
+    if (!queue || !window.matchMedia('(max-width: 820px)').matches) return
+
+    let tracking = false
+    let refreshing = false
+    let startY = 0
+    let distance = 0
+
+    const reset = () => {
+      distance = 0
+      setPullDistance(0)
+      setPullState('idle')
+    }
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (refreshing || event.touches.length !== 1 || window.scrollY > 0) return
+      tracking = true
+      startY = event.touches[0].clientY
+      distance = 0
+    }
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!tracking) return
+      const delta = event.touches[0].clientY - startY
+      if (delta <= 0 || window.scrollY > 0) {
+        tracking = false
+        reset()
+        return
+      }
+      if (event.cancelable) event.preventDefault()
+      distance = Math.min(PULL_MAX, Math.round(delta * 0.6))
+      setPullDistance(distance)
+      setPullState(distance >= PULL_THRESHOLD ? 'ready' : 'pulling')
+    }
+
+    const finish = (cancelled: boolean) => {
+      if (!tracking) return
+      tracking = false
+      if (cancelled || distance < PULL_THRESHOLD) {
+        reset()
+        return
+      }
+      refreshing = true
+      setPullState('refreshing')
+      setPullDistance(PULL_REFRESH_HEIGHT)
+      void refreshList().finally(() => {
+        refreshing = false
+        reset()
+      })
+    }
+
+    const onTouchEnd = () => finish(false)
+    const onTouchCancel = () => finish(true)
+
+    queue.addEventListener('touchstart', onTouchStart, { passive: true })
+    queue.addEventListener('touchmove', onTouchMove, { passive: false })
+    queue.addEventListener('touchend', onTouchEnd, { passive: true })
+    queue.addEventListener('touchcancel', onTouchCancel, { passive: true })
+    return () => {
+      queue.removeEventListener('touchstart', onTouchStart)
+      queue.removeEventListener('touchmove', onTouchMove)
+      queue.removeEventListener('touchend', onTouchEnd)
+      queue.removeEventListener('touchcancel', onTouchCancel)
+    }
+  }, [authenticated, selected, refreshList])
 
   async function openIncident(id: string) {
     setDetailError(null)
@@ -352,7 +434,14 @@ export default function App() {
   }
 
   if (!authenticated) {
-    return <Login onSuccess={() => setAuthenticated(true)} />
+    return (
+      <Login
+        onSuccess={() => {
+          setEmail(storedEmail())
+          setAuthenticated(true)
+        }}
+      />
+    )
   }
 
   return (
@@ -364,17 +453,77 @@ export default function App() {
         </div>
         <div className="topbar-right">
           <span className="muted small">{email}</span>
-          <button className="ghost" onClick={signOut}>
-            Sign out
+          <button
+            className="ghost signout-button"
+            onClick={signOut}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <svg
+              className="signout-icon"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" x2="9" y1="12" y2="12" />
+            </svg>
+            <span className="signout-label">Sign out</span>
           </button>
         </div>
       </header>
 
       <div className={`workspace ${selected ? 'has-detail' : ''}`}>
-        <aside className="queue">
+        <aside className="queue" ref={queueRef}>
+          <div
+            className={`pull-indicator pull-${pullState}${pullState !== 'idle' ? ' visible' : ''}${pullState === 'pulling' || pullState === 'ready' ? ' dragging' : ''}`}
+            style={{ height: pullState === 'idle' ? 0 : pullDistance }}
+            role="status"
+            aria-live="polite"
+            aria-hidden={pullState === 'idle'}
+          >
+            {pullState === 'refreshing' ? (
+              <>
+                <span className="pull-spinner" aria-hidden="true" />
+                <span>Refreshing reports…</span>
+              </>
+            ) : pullState !== 'idle' ? (
+              <>
+                <svg
+                  className={`pull-icon${pullState === 'ready' ? ' ready' : ''}`}
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M12 5v14" />
+                  <path d="m19 12-7 7-7-7" />
+                </svg>
+                <span>{pullState === 'ready' ? 'Release to refresh' : 'Pull to refresh'}</span>
+              </>
+            ) : null}
+          </div>
           <div className="queue-head">
             <h1>Reports</h1>
-            <button className="ghost" onClick={() => void refreshList()} disabled={loadingList}>
+            <button
+              className="ghost refresh-button"
+              onClick={() => void refreshList()}
+              disabled={loadingList}
+            >
               {loadingList ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
@@ -387,7 +536,8 @@ export default function App() {
                 className={statusFilter === filter.value ? 'filter active' : 'filter'}
                 onClick={() => setStatusFilter(filter.value)}
               >
-                {filter.label}
+                <span className="filter-label-full">{filter.label}</span>
+                <span className="filter-label-short">{filter.shortLabel}</span>
               </button>
             ))}
           </div>

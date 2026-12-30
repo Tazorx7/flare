@@ -84,7 +84,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, { ...init, headers })
   if (response.status === 401) {
     clearSession()
-    throw new Error('Session expired. Please sign in again.')
+    if (path !== '/api/auth/login') {
+      throw new Error('Session expired. Please sign in again.')
+    }
   }
   if (!response.ok) {
     let message = `Request failed (${response.status})`
