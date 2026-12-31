@@ -99,6 +99,7 @@ All variables are documented in `.env.example`. Key ones:
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials |
 | `TWILIO_VALIDATE_SIGNATURE` | Verify `X-Twilio-Signature` on the voice webhook and relay socket |
 | `TWILIO_TTS_PROVIDER`, `TWILIO_TTS_VOICE` | ConversationRelay TTS voice; defaults to ElevenLabs Siren on v4 (`eXpIbVcVbLo8ZJQDlDnl-v4`) |
+| `WELCOME_GREETING` | Optional override for the static greeting played when a call connects |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference; leave key empty for local fallback |
 | `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET`, `REVIEWER_TOKEN_TTL_SECONDS` | Single-reviewer auth |
 | `RELATED_SIMILARITY_THRESHOLD`, `RELATED_NEARBY_KM` | Relation suggestion thresholds |

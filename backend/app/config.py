@@ -65,10 +65,10 @@ def load_settings() -> Settings:
         reviewer_token_ttl_seconds=int(os.getenv("REVIEWER_TOKEN_TTL_SECONDS", "43200")),
         related_similarity_threshold=float(os.getenv("RELATED_SIMILARITY_THRESHOLD", "0.30")),
         related_nearby_km=float(os.getenv("RELATED_NEARBY_KM", "25")),
-        welcome_greeting=os.getenv(
-            "WELCOME_GREETING",
-            "Hello, you've reached Flare. I'm an AI assistant that records environmental "
-            "concerns for human review. This is not an emergency line. What have you observed?",
+        welcome_greeting=os.getenv("WELCOME_GREETING")
+        or (
+            "Hey there — I'm Flare, your environmental reporting AI assistant. "
+            "What did you notice? I'll record it for human review. This isn't an emergency line."
         ),
     )
 
