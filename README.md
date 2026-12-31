@@ -98,6 +98,7 @@ All variables are documented in `.env.example`. Key ones:
 | `PUBLIC_BASE_URL` | Public HTTPS origin Twilio calls; used for TwiML WebSocket URL and signature checks |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials |
 | `TWILIO_VALIDATE_SIGNATURE` | Verify `X-Twilio-Signature` on the voice webhook and relay socket |
+| `TWILIO_TTS_PROVIDER`, `TWILIO_TTS_VOICE` | ConversationRelay TTS voice; defaults to ElevenLabs Siren on v4 (`eXpIbVcVbLo8ZJQDlDnl-v4`) |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference; leave key empty for local fallback |
 | `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET`, `REVIEWER_TOKEN_TTL_SECONDS` | Single-reviewer auth |
 | `RELATED_SIMILARITY_THRESHOLD`, `RELATED_NEARBY_KM` | Relation suggestion thresholds |
@@ -107,7 +108,7 @@ All variables are documented in `.env.example`. Key ones:
 1. Expose the API over HTTPS with WebSocket support (e.g. a tunnel in development) and set `PUBLIC_BASE_URL` to that origin.
 2. In Twilio Console, point the phone number's **A call comes in** webhook to `https://<host>/twilio/voice` (HTTP POST).
 3. Fill `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`.
-4. Call the number. `<ConversationRelay>` is configured with `interruptible="any"`, `welcomeGreeting`, `applicationReconnect="true"` and domain `hints`.
+4. Call the number. `<ConversationRelay>` is configured with `interruptible="any"`, `welcomeGreeting`, `applicationReconnect="true"`, domain `hints`, and the ElevenLabs Siren voice (`ttsProvider="ElevenLabs"`, `voice="eXpIbVcVbLo8ZJQDlDnl-v4"`). Set `TWILIO_TTS_VOICE` to change voices.
 
 The voice webhook validates the Twilio signature, returns TwiML, and the relay socket handles `setup`, `prompt`, `interrupt` and close events. Interrupted assistant turns are cancelled and any already-spoken partial text is stored with `interrupted: true`. Retries reuse the proposal idempotency key, so a caller can never create duplicate incidents from the same confirmed summary.
 

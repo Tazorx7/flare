@@ -21,6 +21,8 @@ class Settings:
     twilio_account_sid: str
     twilio_auth_token: str
     twilio_phone_number: str
+    twilio_tts_provider: str
+    twilio_tts_voice: str
     validate_twilio_signature: bool
     llm_api_key: str
     llm_base_url: str
@@ -48,6 +50,9 @@ def load_settings() -> Settings:
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", ""),
         twilio_auth_token=auth_token,
         twilio_phone_number=os.getenv("TWILIO_PHONE_NUMBER", ""),
+        # ElevenLabs "Siren" (natural, calm American voice) on the v4 model.
+        twilio_tts_provider=os.getenv("TWILIO_TTS_PROVIDER", "ElevenLabs"),
+        twilio_tts_voice=os.getenv("TWILIO_TTS_VOICE", "eXpIbVcVbLo8ZJQDlDnl-v4"),
         validate_twilio_signature=_bool("TWILIO_VALIDATE_SIGNATURE", bool(auth_token)),
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_base_url=os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1"),

@@ -97,4 +97,6 @@ def test_twilio_voice_webhook_validates_signature_and_returns_twiml(client, monk
     assert 'url="wss://flare.example.com/twilio/relay"' in xml
     assert 'interruptible="any"' in xml
     assert 'welcomeGreeting="' in xml
+    assert 'ttsProvider="ElevenLabs"' in xml
+    assert 'voice="eXpIbVcVbLo8ZJQDlDnl-v4"' in xml
     assert 'applicationReconnect="true"' in xml
