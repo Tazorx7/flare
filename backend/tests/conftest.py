@@ -42,6 +42,15 @@ def _clean_tables():
         conn.execute(text("ALTER SEQUENCE incident_reference_seq RESTART WITH 1"))
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    from app.ratelimit import limiter
+
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
 @pytest.fixture
 def db():
     with SessionLocal() as session:

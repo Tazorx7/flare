@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.api.auth import require_reviewer
@@ -12,6 +12,7 @@ from app.db import get_db
 from app.schemas import IncidentCreate, IncidentFields, ReviewUpdate
 from app.services import (
     create_incident,
+    delete_incident,
     get_incident,
     incident_detail,
     list_incidents,
@@ -55,6 +56,15 @@ def review_route(
         raise HTTPException(status_code=404, detail="Incident not found")
     updated = review_incident(db, incident, payload.decision, reviewer, payload.note)
     return incident_detail(db, updated)
+
+
+@router.delete("/{incident_id}", status_code=204)
+def delete_route(incident_id: uuid.UUID, db: Session = Depends(get_db)) -> Response:
+    incident = get_incident(db, incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    delete_incident(db, incident)
+    return Response(status_code=204)
 
 
 @router.get("/{incident_id}/related")

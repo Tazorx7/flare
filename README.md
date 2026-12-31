@@ -102,6 +102,8 @@ All variables are documented in `.env.example`. Key ones:
 | `WELCOME_GREETING` | Optional override for the static greeting played when a call connects |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference; leave key empty for local fallback |
 | `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET`, `REVIEWER_TOKEN_TTL_SECONDS` | Single-reviewer auth |
+| `CALLER_HASH_SECRET` | Separate HMAC key for caller phone hashes (never reuse the token secret) |
+| `DATA_RETENTION_DAYS` | Retention window for `scripts/purge_old_data.py` (default 90) |
 | `RELATED_SIMILARITY_THRESHOLD`, `RELATED_NEARBY_KM` | Relation suggestion thresholds |
 
 ## Twilio setup
@@ -120,21 +122,35 @@ The voice webhook validates the Twilio signature, returns TwiML, and the relay s
 | `GET` | `/health` | none | Liveness check |
 | `POST` | `/twilio/voice` | Twilio signature | TwiML `<ConversationRelay>` |
 | `WS` | `/twilio/relay` | Twilio signature (when enabled) | ConversationRelay protocol |
-| `POST` | `/api/auth/login` | none | Reviewer login → bearer token |
+| `POST` | `/api/auth/login` | none | Reviewer login → bearer token (rate-limited) |
+| `POST` | `/api/auth/logout` | reviewer | Revoke the current bearer token |
 | `GET` | `/api/incidents` | reviewer | List reports, optional `?status=` |
 | `POST` | `/api/incidents` | reviewer | Create a report directly |
 | `GET` | `/api/incidents/{id}` | reviewer | Detail incl. transcript and review history |
+| `DELETE` | `/api/incidents/{id}` | reviewer | Delete a report and its review trail |
 | `PATCH` | `/api/incidents/{id}/review` | reviewer | `verified` / `rejected` / `needs_information` + note |
 | `GET` | `/api/incidents/{id}/related` | reviewer | Ranked candidate related reports |
 
 ## Guardrails
 
 - The model never touches SQL; it can only call the validated toolset (`get_incident_categories`, `validate_location`, `propose_report`, `save_pending_incident`, `find_related_incidents`, `get_submission_reference`).
-- `save_pending_incident` refuses to save before a caller turn has answered the read-back summary, and reports conflicting persistence failures as **not saved**.
+- `save_pending_incident` requires `confirmed=true` **and** a deterministic affirmative caller reply to the read-back summary; it reports conflicting persistence failures as **not saved**.
+- Incident tools are scoped to the report created by the current call, and related reports returned to voice contain only reference/category/status/similarity — never another caller's description or location.
 - Every LLM turn receives an authoritative session-state snapshot (collected fields, pending `proposal_id`, saved reference) and interrupted assistant turns are labelled as heard-only, so barge-in or reconnect never loses collected context.
-- Caller phone numbers are stored only as a keyed hash; transcripts stay behind reviewer auth.
+- Caller phone numbers are stored only as a keyed hash using a dedicated `CALLER_HASH_SECRET`; transcripts stay behind reviewer auth.
 - Every report starts `PENDING_REVIEW`. Review decisions are recorded with reviewer identity, note and timestamp.
 - Related reports are suggestions only; relations never merge records or claim causation.
+
+## Security
+
+- **Production fail-closed:** with `APP_ENV=production`, the server refuses to start unless `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET` and `CALLER_HASH_SECRET` (32+ random characters, not the dev defaults), `TWILIO_AUTH_TOKEN`, and an `https://` `PUBLIC_BASE_URL` are configured. Twilio signature validation is always on in production.
+- **Webhook and relay:** bodies are capped before parsing; Twilio signatures are verified before any processing; the relay requires a per-call, expiring HMAC token embedded in the TwiML WebSocket URL and rejects `setup` call IDs that don't match it.
+- **Abuse limits:** login has per-IP/per-email failure lockout and attempt limits; voice webhook and relay handshakes are rate-limited; relay turns have count and length caps; transcripts are bounded; `LLM_TIMEOUT_SECONDS` defaults to 10s.
+- **Reviewer session:** bearer tokens default to 2h and are revocable via `POST /api/auth/logout`; `/docs` and `/openapi.json` are only served in development; responses include CSP, HSTS (over HTTPS), `X-Frame-Options`, `nosniff`, `Referrer-Policy` and `Permissions-Policy` headers.
+- **Privacy:** caller numbers are hashed with a separate key; reviewer delete endpoint and `scripts/purge_old_data.py` support retention cleanup (default 90 days). Errors are logged without secrets or passwords. Transcripts are sent to the configured LLM provider (Groq by default) and audio/TTS is handled by Twilio; document this in any public deployment notice.
+- **CI/Docker:** dependency audits run in CI, GitHub Actions and base images are pinned by commit/image digest, and the container runs as a non-root user.
+
+Note: the rate limiter and token revocation list are in-process, so run a single API worker (the default in `entrypoint.sh`) or move them to shared storage before horizontally scaling.
 
 ## Tests & CI
 
@@ -162,7 +178,8 @@ The image builds the reviewer UI, runs Alembic on start, then serves the API and
 
 - **Embeddings**: uses a deterministic local lexical hash embedding instead of a MiniLM model; set `embedding_model` accordingly. Related reports remain suggestions only.
 - **Geocoding**: `validate_location` records the caller's wording and leaves coordinates `NULL` rather than inventing them.
-- **Reviewer auth**: one reviewer account with a signed bearer token is sufficient for the hackathon; no user table or password reset.
+- **Reviewer auth**: one reviewer account with a signed bearer token is sufficient for the hackathon; no user table or password reset. The default dev token secret is rejected in production.
+- **Rate limits**: stored in process memory (single worker); restart clears counters.
 - **Styling**: plain CSS rather than Tailwind to keep the frontend build minimal.
 
 ## Attribution

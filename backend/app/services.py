@@ -3,10 +3,10 @@ from __future__ import annotations
 import copy
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from geoalchemy2.elements import WKTElement
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,9 @@ from app.schemas import CATEGORY_LABELS, DECISION_TO_STATUS, IncidentFields
 from app.security import hash_caller
 
 logger = logging.getLogger("flare.services")
+
+MAX_TRANSCRIPT_TURNS = 100
+MAX_TURN_CHARS = 4000
 
 
 def utcnow() -> datetime:
@@ -56,7 +59,7 @@ def get_or_create_session(
         session = CallSession(
             twilio_call_sid=call_sid,
             relay_session_id=relay_session_id,
-            caller_hash=hash_caller(from_number, settings.reviewer_token_secret),
+            caller_hash=hash_caller(from_number, settings.caller_hash_secret),
             state=default_state(),
             transcript=[],
         )
@@ -73,11 +76,11 @@ def append_turn(
     db: Session, session: CallSession, role: str, content: str, *, interrupted: bool = False
 ) -> None:
     transcript = list(session.transcript or [])
-    entry = {"role": role, "text": content, "at": iso(utcnow())}
+    entry = {"role": role, "text": (content or "")[:MAX_TURN_CHARS], "at": iso(utcnow())}
     if interrupted:
         entry["interrupted"] = True
     transcript.append(entry)
-    session.transcript = transcript
+    session.transcript = transcript[-MAX_TRANSCRIPT_TURNS:]
     if role == "user":
         state = copy.deepcopy(session.state or default_state())
         state["turn"] = int(state.get("turn", 0)) + 1
@@ -256,3 +259,31 @@ def review_incident(
     db.commit()
     db.refresh(incident)
     return incident
+
+
+def delete_incident(db: Session, incident: Incident) -> None:
+    """Delete a report and its review trail; call sessions keep their own transcript."""
+    db.execute(
+        update(CallSession).where(CallSession.incident_id == incident.id).values(incident_id=None)
+    )
+    db.delete(incident)
+    db.commit()
+
+
+def purge_old_data(db: Session, days: int) -> dict[str, int]:
+    """Delete call sessions and reports older than `days` (retention cleanup)."""
+    if days < 1:
+        raise ValueError("days must be >= 1")
+    cutoff = utcnow() - timedelta(days=days)
+    old_incidents = select(Incident.id).where(Incident.created_at < cutoff)
+    db.execute(
+        update(CallSession)
+        .where(CallSession.incident_id.in_(old_incidents))
+        .values(incident_id=None)
+    )
+    sessions_deleted = db.execute(
+        delete(CallSession).where(CallSession.started_at < cutoff)
+    ).rowcount or 0
+    incidents_deleted = db.execute(delete(Incident).where(Incident.created_at < cutoff)).rowcount or 0
+    db.commit()
+    return {"call_sessions": sessions_deleted, "incidents": incidents_deleted}

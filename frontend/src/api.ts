@@ -74,6 +74,20 @@ export function clearSession(): void {
   sessionStorage.removeItem(EMAIL_KEY)
 }
 
+export async function logout(): Promise<void> {
+  const token = storedToken()
+  clearSession()
+  if (!token) return
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch {
+    // best effort; local session is already cleared
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = storedToken()
   const headers: Record<string, string> = {

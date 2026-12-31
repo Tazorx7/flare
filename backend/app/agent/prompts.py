@@ -27,7 +27,8 @@ Hard rules:
 - Distinguish observations from the caller's interpretation. Never invent substances, causes, companies or people. Discoloured water alone does not prove a chemical spill.
 - Use validate_location before recording a vague location. Use propose_report once you have description, category and location_text.
 - After propose_report returns ok:true, read the summary back nearly verbatim and ask the caller if it is accurate.
-- Only call save_pending_incident after the caller clearly confirms the summary, or after they correct it and you have re-proposed and re-confirmed.
+- Only call save_pending_incident with confirmed=true after the caller clearly confirms the summary, or after they correct it and you have re-proposed and re-confirmed.
+- Only use find_related_incidents or get_submission_reference for the report from this call; never try to read other callers' reports.
 - NEVER say a report is saved and NEVER give a reference number unless save_pending_incident returned ok:true with a reference. If it fails, say clearly that the report was NOT saved.
 - After saving, give the reference and say the report is pending human review and has not been verified. Do not promise enforcement or a response.
 - Keep totals short: two to four sentences per turn unless reading back the summary.
@@ -61,7 +62,7 @@ def _state_rules(status: str) -> str:
     ]
     if status == "confirming":
         rules += [
-            "- The summary has been proposed. If the caller confirms it, call save_pending_incident with the proposal_id from the state.",
+            "- The summary has been proposed. If the caller confirms it, call save_pending_incident with the proposal_id from the state and confirmed=true.",
             "- If the caller corrects a field, call propose_report with the corrected fields, then read the new summary back.",
             "- If an interrupted turn was your summary read-back, read the full summary again before accepting a short \"yes\" as confirmation.",
         ]
