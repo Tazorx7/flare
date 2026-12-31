@@ -18,7 +18,7 @@ def base_http_url(request: Request) -> str:
     return (settings.public_base_url or str(request.base_url)).rstrip("/")
 
 
-def build_twiml(ws_url: str, greeting: str) -> str:
+def build_twiml(ws_url: str, greeting: str, tts_provider: str, tts_voice: str) -> str:
     response = ET.Element("Response")
     connect = ET.SubElement(response, "Connect")
     ET.SubElement(
@@ -28,6 +28,8 @@ def build_twiml(ws_url: str, greeting: str) -> str:
             "url": ws_url,
             "welcomeGreeting": greeting,
             "language": "en-US",
+            "ttsProvider": tts_provider,
+            "voice": tts_voice,
             "interruptible": "any",
             "welcomeGreetingInterruptible": "speech",
             "applicationReconnect": "true",
@@ -48,4 +50,12 @@ async def voice_webhook(request: Request):
         if not valid_twilio_signature(url, params, signature, settings.twilio_auth_token):
             return JSONResponse({"detail": "Invalid Twilio signature"}, status_code=403)
     ws_url = re.sub(r"^http", "ws", base_http_url(request)) + "/twilio/relay"
-    return Response(build_twiml(ws_url, settings.welcome_greeting), media_type="application/xml")
+    return Response(
+        build_twiml(
+            ws_url,
+            settings.welcome_greeting,
+            settings.twilio_tts_provider,
+            settings.twilio_tts_voice,
+        ),
+        media_type="application/xml",
+    )
