@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 
@@ -13,25 +14,51 @@ from app.agent.heuristic import HeuristicAgent
 from app.agent.tools import Toolbox
 from app.config import settings
 from app.db import SessionLocal
-from app.security import valid_twilio_signature
+from app.ratelimit import limiter
+from app.security import valid_call_sid, valid_twilio_signature, verify_relay_token
 from app.services import append_turn, end_session, get_or_create_session
 
 logger = logging.getLogger("flare.relay")
 router = APIRouter()
 
+MAX_TURNS_PER_CALL = 30
+MAX_PROMPT_CHARS = 1000
+MAX_WS_MESSAGE_CHARS = 32_768
+MAX_INTERRUPT_CHARS = 4000
+RELAY_IP_LIMIT = 20
+RELAY_IP_WINDOW_SECONDS = 60
+
+
+def _ws_base_url(ws: WebSocket) -> str:
+    if settings.public_base_url:
+        base = re.sub(r"^http", "ws", settings.public_base_url.rstrip("/"))
+        return base + ws.url.path
+    return re.sub(r"^ws://", "wss://", str(ws.url).split("?", 1)[0])
+
 
 def _ws_public_url(ws: WebSocket) -> str:
-    if settings.public_base_url:
-        base = settings.public_base_url.rstrip("/")
-        return re.sub(r"^http", "ws", base) + "/twilio/relay"
-    return re.sub(r"^ws://", "wss://", str(ws.url))
+    query = f"?{ws.url.query}" if ws.url.query else ""
+    return _ws_base_url(ws) + query
 
 
-def _authorized(ws: WebSocket) -> bool:
+def _authorize(ws: WebSocket) -> tuple[bool, str | None]:
     if not settings.validate_twilio_signature:
-        return True
+        return True, None
     signature = ws.headers.get("x-twilio-signature", "")
-    return valid_twilio_signature(_ws_public_url(ws), {}, signature, settings.twilio_auth_token)
+    signature_ok = valid_twilio_signature(
+        _ws_public_url(ws), {}, signature, settings.twilio_auth_token
+    ) or valid_twilio_signature(
+        _ws_base_url(ws), {}, signature, settings.twilio_auth_token
+    )
+    if not signature_ok:
+        logger.warning("rejected relay socket: invalid Twilio signature")
+        return False, None
+    token = ws.query_params.get("t", "")
+    call_sid = verify_relay_token(token, settings.twilio_auth_token)
+    if call_sid is None:
+        logger.warning("rejected relay socket: missing or invalid per-call token")
+        return False, None
+    return True, call_sid
 
 
 def _mark_last_assistant_interrupted(db, call_sid: str, heard: str) -> None:
@@ -104,19 +131,26 @@ async def _process_turn(
             session = get_or_create_session(db, call_sid)
             append_turn(db, session, "assistant", "I'm sorry, I had trouble processing that.")
         except Exception:
-            pass
+            logger.exception("failed to persist turn failure")
     finally:
         db.close()
 
 
 @router.websocket("/twilio/relay")
 async def relay_websocket(ws: WebSocket) -> None:
-    if not _authorized(ws):
+    ip = ws.client.host if ws.client else "unknown"
+    if not limiter.allow(f"relay-ip:{ip}", RELAY_IP_LIMIT, RELAY_IP_WINDOW_SECONDS):
+        logger.warning("relay connection rate limited ip=%s", ip)
+        await ws.close(code=1008)
+        return
+    authorized, expected_call_sid = _authorize(ws)
+    if not authorized:
         await ws.close(code=1008)
         return
     await ws.accept()
 
     call_sid: str | None = None
+    prompt_turns = 0
     active_task: asyncio.Task | None = None
     active_ctx: dict[str, object] | None = None
 
@@ -134,31 +168,84 @@ async def relay_websocket(ws: WebSocket) -> None:
     try:
         while True:
             try:
-                message = await ws.receive_json()
+                raw = await ws.receive()
             except WebSocketDisconnect:
                 break
             except Exception:
+                logger.warning("ignoring unreadable relay message")
+                continue
+            if raw.get("type") == "websocket.disconnect":
+                break
+            text_message = raw.get("text")
+            if text_message is None:
+                continue
+            if len(text_message) > MAX_WS_MESSAGE_CHARS:
+                logger.warning("closing relay socket: message too large")
+                await ws.close(code=1009)
+                break
+            try:
+                message = json.loads(text_message)
+            except json.JSONDecodeError:
                 logger.warning("ignoring non-JSON relay message")
                 continue
             if not isinstance(message, dict):
                 continue
             kind = message.get("type")
             if kind == "setup":
-                call_sid = message.get("callSid") or message.get("sessionId")
-                if call_sid:
-                    with SessionLocal() as db:
-                        get_or_create_session(
-                            db,
-                            call_sid,
-                            relay_session_id=message.get("sessionId"),
-                            from_number=message.get("from"),
-                        )
+                candidate = message.get("callSid") or message.get("sessionId")
+                if not valid_call_sid(candidate):
+                    logger.warning("rejected relay setup: invalid callSid")
+                    await ws.close(code=1008)
+                    return
+                if expected_call_sid is not None and candidate != expected_call_sid:
+                    logger.warning("rejected relay setup: callSid mismatch")
+                    await ws.close(code=1008)
+                    return
+                call_sid = candidate
+                session_id = message.get("sessionId")
+                relay_session_id = (
+                    session_id
+                    if isinstance(session_id, str) and len(session_id) <= 64
+                    else None
+                )
+                from_raw = message.get("from")
+                from_number = (
+                    from_raw if isinstance(from_raw, str) and len(from_raw) <= 32 else None
+                )
+                with SessionLocal() as db:
+                    get_or_create_session(
+                        db,
+                        call_sid,
+                        relay_session_id=relay_session_id,
+                        from_number=from_number,
+                    )
             elif kind == "prompt":
                 if message.get("last") is False:
                     continue
-                text = (message.get("voicePrompt") or "").strip()
+                raw_text = message.get("voicePrompt")
+                text = raw_text.strip() if isinstance(raw_text, str) else ""
                 if not call_sid or not text:
                     continue
+                if len(text) > MAX_PROMPT_CHARS:
+                    await ws.send_json(
+                        {
+                            "type": "text",
+                            "token": "I'm sorry, that was too long for me to take in. Could you say it more briefly?",
+                            "last": True,
+                        }
+                    )
+                    continue
+                prompt_turns += 1
+                if prompt_turns > MAX_TURNS_PER_CALL:
+                    await ws.send_json(
+                        {
+                            "type": "text",
+                            "token": "We've reached the limit for this call. Please call back if you need to add more.",
+                            "last": True,
+                        }
+                    )
+                    await ws.close(code=1000)
+                    break
                 await cancel_active()
                 active_ctx = {"heard": None, "completed": False}
                 active_task = asyncio.create_task(_process_turn(ws, call_sid, text, active_ctx))
@@ -166,7 +253,7 @@ async def relay_websocket(ws: WebSocket) -> None:
                 ctx = active_ctx
                 active_ctx = None
                 heard = message.get("utteranceUntilInterrupt")
-                heard = heard if isinstance(heard, str) else ""
+                heard = heard[:MAX_INTERRUPT_CHARS] if isinstance(heard, str) else ""
                 if ctx is not None:
                     ctx["heard"] = heard
                 await cancel_active()

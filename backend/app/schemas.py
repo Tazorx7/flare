@@ -25,12 +25,17 @@ DECISION_TO_STATUS = {
 }
 
 
+MAX_DESCRIPTION_CHARS = 2000
+MAX_LOCATION_CHARS = 200
+MAX_IMPACT_CHARS = 1000
+
+
 class IncidentFields(BaseModel):
     category: Category | None = None
-    description: str | None = None
-    location_text: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_CHARS)
+    location_text: str | None = Field(default=None, max_length=MAX_LOCATION_CHARS)
     observed_at: datetime | None = None
-    impact_observed: str | None = None
+    impact_observed: str | None = Field(default=None, max_length=MAX_IMPACT_CHARS)
     ongoing_status: OngoingStatus = "unknown"
     evidence_available: bool | None = None
     follow_up_preference: bool | None = None
@@ -38,8 +43,8 @@ class IncidentFields(BaseModel):
 
 class IncidentCreate(IncidentFields):
     category: Category
-    description: str = Field(min_length=1)
-    location_text: str = Field(min_length=1)
+    description: str = Field(min_length=1, max_length=MAX_DESCRIPTION_CHARS)
+    location_text: str = Field(min_length=1, max_length=MAX_LOCATION_CHARS)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
 
@@ -50,5 +55,5 @@ class ReviewUpdate(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)

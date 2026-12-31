@@ -4,11 +4,11 @@ import {
   IncidentDetail,
   IncidentSummary,
   RelatedIncident,
-  clearSession,
   getIncident,
   getRelated,
   listIncidents,
   login,
+  logout,
   storedEmail,
   storedToken,
   submitReview,
@@ -483,7 +483,7 @@ export default function App() {
   }
 
   function signOut() {
-    clearSession()
+    void logout()
     setAuthenticated(false)
     setSelected(null)
     setIncidents([])

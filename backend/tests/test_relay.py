@@ -9,7 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import settings
 from app.main import app
 from app.models import CallSession, Incident
-from app.security import twilio_signature
+from app.security import issue_relay_token, twilio_signature
 
 
 def _wait_for(predicate, timeout=5.0):
@@ -78,12 +78,14 @@ def test_relay_ignores_partial_prompts_and_wrong_signature(monkeypatch):
 
     monkeypatch.setattr(settings, "validate_twilio_signature", True)
     monkeypatch.setattr(settings, "public_base_url", "https://flare.example.com/")
+    token = issue_relay_token("CA-signed-1", "test-auth-token", 60)
+    relay_path = f"/twilio/relay?t={token}"
     signature = twilio_signature(
-        "wss://flare.example.com/twilio/relay", {}, "test-auth-token"
+        f"wss://flare.example.com{relay_path}", {}, "test-auth-token"
     )
     with (
         TestClient(app) as client,
-        client.websocket_connect("/twilio/relay", headers={"X-Twilio-Signature": signature}) as ws,
+        client.websocket_connect(relay_path, headers={"X-Twilio-Signature": signature}) as ws,
     ):
         ws.send_json({"type": "setup", "callSid": "CA-signed-1"})
 
@@ -188,3 +190,70 @@ def test_interrupt_during_tts_after_server_finished_truncates_transcript(db, mon
 
         ws.send_json({"type": "prompt", "voicePrompt": "One more", "last": True})
         assert read_turn(ws) == "All done now."
+
+
+def test_relay_rejects_signed_connection_without_per_call_token(monkeypatch):
+    monkeypatch.setattr(settings, "validate_twilio_signature", True)
+    monkeypatch.setattr(settings, "twilio_auth_token", "test-auth-token")
+    monkeypatch.setattr(settings, "public_base_url", "https://flare.example.com")
+    signature = twilio_signature(
+        "wss://flare.example.com/twilio/relay", {}, "test-auth-token"
+    )
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(
+            "/twilio/relay", headers={"X-Twilio-Signature": signature}
+        ),
+    ):
+        pass
+
+
+def test_relay_rejects_setup_call_sid_that_does_not_match_token(monkeypatch):
+    monkeypatch.setattr(settings, "validate_twilio_signature", True)
+    monkeypatch.setattr(settings, "twilio_auth_token", "test-auth-token")
+    monkeypatch.setattr(settings, "public_base_url", "https://flare.example.com")
+    token = issue_relay_token("CA-token-1", "test-auth-token", 60)
+    relay_path = f"/twilio/relay?t={token}"
+    signature = twilio_signature(
+        f"wss://flare.example.com{relay_path}", {}, "test-auth-token"
+    )
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(relay_path, headers={"X-Twilio-Signature": signature}) as ws,
+    ):
+        ws.send_json({"type": "setup", "callSid": "CA-someone-else"})
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+
+
+def test_relay_rejects_expired_token(monkeypatch):
+    monkeypatch.setattr(settings, "validate_twilio_signature", True)
+    monkeypatch.setattr(settings, "twilio_auth_token", "test-auth-token")
+    monkeypatch.setattr(settings, "public_base_url", "https://flare.example.com")
+    token = issue_relay_token("CA-token-1", "test-auth-token", -5)
+    relay_path = f"/twilio/relay?t={token}"
+    signature = twilio_signature(
+        f"wss://flare.example.com{relay_path}", {}, "test-auth-token"
+    )
+    with (
+        TestClient(app) as client,
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(relay_path, headers={"X-Twilio-Signature": signature}),
+    ):
+        pass
+
+
+def test_relay_prompt_length_and_turn_limits(db, monkeypatch):
+    monkeypatch.setattr("app.voice.relay.MAX_PROMPT_CHARS", 20)
+    monkeypatch.setattr("app.voice.relay.MAX_TURNS_PER_CALL", 1)
+    with TestClient(app) as client, client.websocket_connect("/twilio/relay") as ws:
+        ws.send_json({"type": "setup", "callSid": "CA-limits-1"})
+        ws.send_json(
+            {"type": "prompt", "voicePrompt": "This utterance is longer than twenty chars", "last": True}
+        )
+        assert "too long" in read_turn(ws)
+        ws.send_json({"type": "prompt", "voicePrompt": "The river is brown.", "last": True})
+        assert read_turn(ws)  # first accepted turn passes the limit check
+        ws.send_json({"type": "prompt", "voicePrompt": "Another turn.", "last": True})
+        assert "reached the limit" in read_turn(ws)
