@@ -53,6 +53,18 @@ function formatDate(value: string | null | undefined): string {
   })
 }
 
+function formatTime(value: string | null | undefined): string {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}
+
+function Spinner() {
+  return <span className="spinner" aria-hidden="true" />
+}
+
 function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status.replaceAll('_', ' ').toLowerCase()
 }
@@ -86,9 +98,6 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
       <form className="login-card" onSubmit={handleSubmit}>
         <div className="brand-mark">Flare</div>
         <h1>Reviewer sign in</h1>
-        <p className="muted">
-          Reports stay unverified until a human reviewer inspects them.
-        </p>
         <label>
           Email
           <input
@@ -111,6 +120,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
         </label>
         {error && <div className="error-banner">{error}</div>}
         <button className="primary" type="submit" disabled={busy}>
+          {busy && <Spinner />}
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
@@ -130,7 +140,7 @@ function Detail({
   onClose: () => void
 }) {
   const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<Decision | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -139,7 +149,7 @@ function Detail({
   }, [incident.id])
 
   async function review(decision: Decision) {
-    setBusy(true)
+    setBusy(decision)
     setError(null)
     try {
       const updated = await submitReview(incident.id, decision, note)
@@ -148,7 +158,7 @@ function Detail({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Review failed')
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -187,10 +197,14 @@ function Detail({
           <div className="detail-meta">
             <span className={statusClass(incident.status)}>{statusLabel(incident.status)}</span>
             <span className="muted">Received {formatDate(incident.created_at)}</span>
+            {incident.confidence !== null && (
+              <span className="pill">{Math.round(incident.confidence * 100)}% confidence</span>
+            )}
           </div>
         </div>
         <button className="ghost" onClick={onClose}>
-          Close
+          <span className="back-label">← Back</span>
+          <span className="close-label">Close</span>
         </button>
       </header>
 
@@ -223,7 +237,7 @@ function Detail({
               <li key={index} className={turn.role === 'user' ? 'turn caller' : 'turn agent'}>
                 <div className="turn-meta">
                   <span>{turn.role === 'user' ? 'Caller' : 'Flare agent'}</span>
-                  <time>{formatDate(turn.at)}</time>
+                  <time>{formatTime(turn.at)}</time>
                   {turn.interrupted && <span className="pill status-under_review">interrupted</span>}
                 </div>
                 <p>{turn.text}</p>
@@ -286,9 +300,10 @@ function Detail({
               key={option.value}
               className={`decision decision-${option.value}`}
               onClick={() => review(option.value)}
-              disabled={busy}
+              disabled={busy !== null}
               title={option.hint}
             >
+              {busy === option.value && <Spinner />}
               {option.label}
             </button>
           ))}
@@ -308,9 +323,45 @@ export default function App() {
   const [selected, setSelected] = useState<IncidentDetail | null>(null)
   const [related, setRelated] = useState<RelatedIncident[]>([])
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [loadingDetail, setLoadingDetail] = useState(false)
   const [pullDistance, setPullDistance] = useState(0)
   const [pullState, setPullState] = useState<'idle' | 'pulling' | 'ready' | 'refreshing'>('idle')
   const queueRef = useRef<HTMLElement | null>(null)
+  const detailPaneRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    let active: HTMLElement | null = null
+    const clear = (el: HTMLElement | null) => {
+      if (!el) return
+      el.style.removeProperty('--tx')
+      el.style.removeProperty('--ty')
+    }
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      const el = (e.target as HTMLElement | null)?.closest('button') ?? null
+      if (el !== active) clear(active)
+      active = el
+      if (!el || (el as HTMLButtonElement).disabled) return
+      const r = el.getBoundingClientRect()
+      const x = e.clientX - r.left
+      const y = e.clientY - r.top
+      const pull = el.classList.contains('incident-card') ? 0 : 6
+      el.style.setProperty('--mx', `${x}px`)
+      el.style.setProperty('--my', `${y}px`)
+      el.style.setProperty('--tx', `${(x / r.width - 0.5) * pull}px`)
+      el.style.setProperty('--ty', `${(y / r.height - 0.5) * pull}px`)
+    }
+    const onLeave = () => {
+      clear(active)
+      active = null
+    }
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerleave', onLeave)
+    return () => {
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerleave', onLeave)
+    }
+  }, [])
 
   const refreshList = useCallback(async () => {
     setLoadingList(true)
@@ -407,10 +458,13 @@ export default function App() {
 
   async function openIncident(id: string) {
     setDetailError(null)
+    setLoadingDetail(true)
     setRelated([])
     try {
       const detail = await getIncident(id)
       setSelected(detail)
+      detailPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: 'smooth' })
       try {
         setRelated(await getRelated(id))
       } catch {
@@ -418,6 +472,8 @@ export default function App() {
       }
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : 'Could not load report')
+    } finally {
+      setLoadingDetail(false)
     }
   }
 
@@ -518,12 +574,16 @@ export default function App() {
             ) : null}
           </div>
           <div className="queue-head">
-            <h1>Reports</h1>
+            <div className="queue-title">
+              <h1>Reports</h1>
+              <span className="pill">{incidents.length}</span>
+            </div>
             <button
               className="ghost refresh-button"
               onClick={() => void refreshList()}
               disabled={loadingList}
             >
+              {loadingList && <Spinner />}
               {loadingList ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
@@ -543,8 +603,23 @@ export default function App() {
           </div>
           {listError && <div className="error-banner">{listError}</div>}
           {detailError && <div className="error-banner">{detailError}</div>}
-          {incidents.length === 0 && !loadingList ? (
-            <p className="empty muted">No reports in this view.</p>
+          {loadingList && incidents.length === 0 ? (
+            <div className="loading-center">
+              <Spinner />
+              <span className="muted small">Loading reports…</span>
+            </div>
+          ) : incidents.length === 0 ? (
+            <div className="empty empty-state">
+              <div className="empty-anim" aria-hidden="true">
+                <span className="empty-ring" />
+                <svg className="empty-icon" viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10 20a14 14 0 0 1 28 0v8l4 5H6l4-5v-8Z" />
+                  <path d="M20 38a4 4 0 0 0 8 0" />
+                </svg>
+              </div>
+              <p className="empty-title">No reports here</p>
+              <p className="muted small">Reports matching this filter will appear here.</p>
+            </div>
           ) : (
             <ul className="incident-list">
               {incidents.map((incident) => (
@@ -571,8 +646,13 @@ export default function App() {
           )}
         </aside>
 
-        <main className="detail-pane">
-          {selected ? (
+        <main className="detail-pane" ref={detailPaneRef}>
+          {loadingDetail ? (
+            <div className="empty-detail muted">
+              <Spinner />
+              <p>Loading report…</p>
+            </div>
+          ) : selected ? (
             <Detail
               incident={selected}
               related={related}
@@ -580,9 +660,18 @@ export default function App() {
               onClose={() => setSelected(null)}
             />
           ) : (
-            <div className="empty-detail muted">
-              <div className="brand-mark large">Flare</div>
-              <p>Select a report to inspect the transcript and review it.</p>
+            <div className="empty-detail has-art muted">
+              <div className="detail-empty-art" aria-hidden="true">
+                <span className="signal-ring" />
+                <span className="signal-ring" />
+                <span className="signal-ring" />
+                <div className="signal-core">
+                  <span className="brand-mark large">Flare</span>
+                </div>
+              </div>
+              <p className="empty-detail-title">
+                Select a report to inspect the transcript and review it.
+              </p>
             </div>
           )}
         </main>
