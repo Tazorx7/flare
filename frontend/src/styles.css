@@ -796,11 +796,11 @@ button.ghost:hover:not(:disabled) {
   }
 
   .filter-label-full {
-    display: inline;
+    display: none;
   }
 
   .filter-label-short {
-    display: none;
+    display: inline;
   }
 }
 
