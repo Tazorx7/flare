@@ -8,6 +8,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.agent.confirmation import is_affirmative, is_negative
 from app.config import Settings
 from app.models import CallSession
 from app.schemas import CATEGORY_LABELS, IncidentFields
@@ -131,7 +132,9 @@ class Toolbox:
             "next": "Read the summary back to the caller nearly verbatim and ask if it is accurate.",
         }
 
-    def save_pending_incident(self, proposal_id: str | None = None) -> dict:
+    def save_pending_incident(
+        self, proposal_id: str | None = None, confirmed: bool = False
+    ) -> dict:
         proposal = self.state.get("proposal")
         if not proposal or (proposal_id and proposal.get("id") != proposal_id):
             return {
@@ -149,6 +152,24 @@ class Toolbox:
             return {
                 "ok": False,
                 "error": "The caller has not responded to the summary yet. Ask them to confirm or correct it.",
+            }
+        if confirmed is not True:
+            return {
+                "ok": False,
+                "error": "Caller confirmation was not recorded. Ask the caller to confirm the summary.",
+            }
+        last_user = next(
+            (
+                str(turn.get("text") or "")
+                for turn in reversed(self.session.transcript or [])
+                if turn.get("role") == "user"
+            ),
+            "",
+        )
+        if not last_user or not is_affirmative(last_user) or is_negative(last_user):
+            return {
+                "ok": False,
+                "error": "The caller's latest reply was not a clear confirmation. Ask them to confirm or correct the summary.",
             }
         try:
             fields = IncidentFields(**proposal.get("fields") or {})
@@ -188,20 +209,34 @@ class Toolbox:
             "note": "Pending human review. It has NOT been verified. Tell the caller this clearly.",
         }
 
-    def find_related_incidents(self, incident_id: str = "") -> dict:
+    def _is_own_incident(self, incident_id: str) -> uuid.UUID | None:
+        """Only the incident created by this call session is reachable from voice tools."""
         try:
             parsed = uuid.UUID(str(incident_id))
         except (ValueError, TypeError):
-            return {"ok": False, "error": "invalid incident_id"}
-        if get_incident(self.db, parsed) is None:
+            return None
+        if self.session.incident_id is None or parsed != self.session.incident_id:
+            return None
+        return parsed if get_incident(self.db, parsed) is not None else None
+
+    def find_related_incidents(self, incident_id: str = "") -> dict:
+        parsed = self._is_own_incident(incident_id)
+        if parsed is None:
             return {"ok": False, "error": "incident not found"}
-        return {"ok": True, "related": related_incidents(self.db, parsed)}
+        # Other callers' descriptions/locations never cross into the voice channel.
+        safe_fields = ("reference", "category_label", "status", "similarity", "relation_type", "reviewed")
+        return {
+            "ok": True,
+            "related": [
+                {key: item[key] for key in safe_fields if key in item}
+                for item in related_incidents(self.db, parsed)
+            ],
+        }
 
     def get_submission_reference(self, incident_id: str = "") -> dict:
-        try:
-            parsed = uuid.UUID(str(incident_id))
-        except (ValueError, TypeError):
-            return {"ok": False, "error": "invalid incident_id"}
+        parsed = self._is_own_incident(incident_id)
+        if parsed is None:
+            return {"ok": False, "error": "incident not found"}
         incident = get_incident(self.db, parsed)
         if incident is None:
             return {"ok": False, "error": "incident not found"}
@@ -217,7 +252,9 @@ class Toolbox:
             if name == "propose_report":
                 return self.propose_report(arguments)
             if name == "save_pending_incident":
-                return self.save_pending_incident(arguments.get("proposal_id"))
+                return self.save_pending_incident(
+                    arguments.get("proposal_id"), confirmed=arguments.get("confirmed") is True
+                )
             if name == "find_related_incidents":
                 return self.find_related_incidents(arguments.get("incident_id", ""))
             if name == "get_submission_reference":
@@ -297,8 +334,14 @@ TOOL_SCHEMAS: list[dict] = [
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"proposal_id": {"type": "string"}},
-                "required": ["proposal_id"],
+                "properties": {
+                    "proposal_id": {"type": "string"},
+                    "confirmed": {
+                        "type": "boolean",
+                        "description": "Set true only if the caller explicitly confirmed the summary.",
+                    },
+                },
+                "required": ["proposal_id", "confirmed"],
             },
         },
     },

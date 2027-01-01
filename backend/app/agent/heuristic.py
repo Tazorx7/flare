@@ -10,19 +10,11 @@ import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
+from app.agent.confirmation import is_affirmative, is_negative, is_unknown
 from app.agent.tools import Toolbox
 
-_AFFIRM = re.compile(
-    r"\b(yes|yeah|yep|yup|correct|right|accurate|sure|okay|ok|exactly|confirmed|that's right|thats right)\b"
-)
-_NEG_START = re.compile(
-    r"^(no|nope|not|wrong|incorrect|actually|wait|change|correction|that's wrong|thats wrong|not accurate)\b"
-)
 _CORRECTION_START = re.compile(r"^(actually|wait|hold on|sorry|correction|let me correct|change)\b")
 _BARE_NO = re.compile(r"^(no|nope)\b")
-_UNKNOWN = re.compile(
-    r"^(i don'?t know|i do not know|not sure|unsure|i can'?t remember|no idea|i don'?t remember)\b"
-)
 _LOC_RE = re.compile(
     r"\b(?:near|around|close to|next to|by|in|at)\s+((?:the\s+|our\s+|my\s+)?[A-Za-z][A-Za-z' \-]{1,50})"
 )
@@ -44,21 +36,6 @@ _CATEGORY_KEYWORDS = [
     ("waste_dumping", r"\b(dump|dumping|waste|trash|garbage|rubbish|refuse|litter|littering|plastic)\b"),
     ("deforestation", r"\b(tree|trees|logging|log|logs|deforest\w*|forest|cut down|charcoal|felling)\b"),
 ]
-
-
-def is_affirmative(text: str) -> bool:
-    low = text.lower().strip(" .!,")
-    if _NEG_START.match(low):
-        return False
-    return bool(_AFFIRM.search(low))
-
-
-def is_negative(text: str) -> bool:
-    return bool(_NEG_START.match(text.lower().strip(" .!,")))
-
-
-def is_unknown(text: str) -> bool:
-    return bool(_UNKNOWN.match(text.lower().strip(" .!,")))
 
 
 def detect_category(text: str) -> str | None:
@@ -253,7 +230,9 @@ class HeuristicAgent:
 
         if state.get("status") == "confirming":
             if is_affirmative(text):
-                result = toolbox.save_pending_incident((state.get("proposal") or {}).get("id"))
+                result = toolbox.save_pending_incident(
+                    (state.get("proposal") or {}).get("id"), confirmed=True
+                )
                 if result.get("ok"):
                     return (
                         "Thank you. Your report has been recorded for human review. "
