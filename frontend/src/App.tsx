@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { FormEvent, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Decision,
   IncidentDetail,
@@ -13,6 +13,8 @@ import {
   storedToken,
   submitReview,
 } from './api'
+
+const VoiceAssist = lazy(() => import('./VoiceAssist'))
 
 const STATUS_FILTERS: { value: string; label: string; shortLabel: string }[] = [
   { value: '', label: 'All', shortLabel: 'All' },
@@ -272,6 +274,15 @@ function Detail({
           </ul>
         )}
 
+        <Suspense fallback={<div className="voice-assist muted small">Loading voice assist…</div>}>
+          <VoiceAssist
+            incident={incident}
+            onInsertNote={(text) =>
+              setNote((prev) => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text))
+            }
+          />
+        </Suspense>
+
         <h3>Review</h3>
         {incident.review_actions.length > 0 && (
           <ul className="history">
@@ -339,6 +350,11 @@ export default function App() {
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== 'mouse') return
       const el = (e.target as HTMLElement | null)?.closest('button') ?? null
+      if (el?.closest('.voice-assist')) {
+        clear(active)
+        active = null
+        return
+      }
       if (el !== active) clear(active)
       active = el
       if (!el || (el as HTMLButtonElement).disabled) return

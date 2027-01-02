@@ -54,6 +54,18 @@ class ReviewUpdate(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
 
 
+AssistMode = Literal["summary", "correlate", "question"]
+
+
+class AssistRequest(BaseModel):
+    mode: AssistMode
+    question: str | None = Field(default=None, max_length=500)
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1200)
+
+
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)

@@ -35,6 +35,10 @@ class Settings:
     llm_model: str
     llm_timeout_seconds: float
     llm_mode: str
+    elevenlabs_api_key: str
+    elevenlabs_voice_id: str
+    elevenlabs_tts_model: str
+    elevenlabs_stt_model: str
     reviewer_email: str
     reviewer_password: str
     reviewer_token_secret: str
@@ -132,6 +136,11 @@ def load_settings() -> Settings:
         llm_model=os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
         llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "10")),
         llm_mode=os.getenv("LLM_MODE", "auto").strip().lower(),
+        # Optional reviewer-side voice assistant (Scribe STT + Siren TTS). Disabled when empty.
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+        elevenlabs_voice_id=os.getenv("ELEVENLABS_VOICE_ID", "eXpIbVcVbLo8ZJQDlDnl"),
+        elevenlabs_tts_model=os.getenv("ELEVENLABS_TTS_MODEL", "eleven_flash_v2_5"),
+        elevenlabs_stt_model=os.getenv("ELEVENLABS_STT_MODEL", "scribe_v2_realtime"),
         reviewer_email=reviewer_email,
         reviewer_password=reviewer_password,
         reviewer_token_secret=reviewer_token_secret,

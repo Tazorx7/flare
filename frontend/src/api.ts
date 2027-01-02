@@ -1,4 +1,12 @@
 export type Decision = 'verified' | 'rejected' | 'needs_information'
+export type AssistMode = 'summary' | 'correlate' | 'question'
+
+export interface VoiceStatus {
+  enabled: boolean
+  voice: string
+  tts_model: string
+  stt_model: string
+}
 
 export interface IncidentSummary {
   id: string
@@ -147,4 +155,48 @@ export async function submitReview(
     method: 'PATCH',
     body: JSON.stringify({ decision, note: note.trim() ? note.trim() : null }),
   })
+}
+
+export async function getVoiceStatus(): Promise<VoiceStatus> {
+  return request<VoiceStatus>('/api/voice/status')
+}
+
+export async function getScribeToken(): Promise<string> {
+  const result = await request<{ token: string }>('/api/voice/scribe-token', { method: 'POST' })
+  return result.token
+}
+
+export async function askAssist(
+  id: string,
+  mode: AssistMode,
+  question?: string,
+): Promise<string> {
+  const result = await request<{ mode: AssistMode; answer: string }>(`/api/incidents/${id}/assist`, {
+    method: 'POST',
+    body: JSON.stringify({ mode, question }),
+  })
+  return result.answer
+}
+
+export async function speakText(text: string): Promise<Blob> {
+  const token = storedToken()
+  const response = await fetch('/api/voice/speak', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ text }),
+  })
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`
+    try {
+      const body = await response.json()
+      if (typeof body.detail === 'string') message = body.detail
+    } catch {
+      // ignore non-JSON error bodies
+    }
+    throw new Error(message)
+  }
+  return response.blob()
 }

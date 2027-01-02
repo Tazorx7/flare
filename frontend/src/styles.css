@@ -33,38 +33,41 @@ body {
   min-height: 100vh;
 }
 
-h1,
-h2,
-h3,
-.brand-mark {
-  margin: 0;
-  font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
+/* Base element rules live in the base layer so Tailwind utilities can override them. */
+@layer base {
+  h1,
+  h2,
+  h3,
+  .brand-mark {
+    margin: 0;
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
 
-h1 {
-  font-size: 1.6rem;
-}
+  h1 {
+    font-size: 1.6rem;
+  }
 
-h2 {
-  font-size: 1.7rem;
-}
+  h2 {
+    font-size: 1.7rem;
+  }
 
-h3 {
-  font-size: 1.05rem;
-  margin: 1.75rem 0 0.6rem;
-}
+  h3 {
+    font-size: 1.05rem;
+    margin: 1.75rem 0 0.6rem;
+  }
 
-p {
-  margin: 0;
-}
+  p {
+    margin: 0;
+  }
 
-button,
-input,
-textarea {
-  font: inherit;
-  color: inherit;
+  button,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
 }
 
 .muted {
@@ -122,25 +125,27 @@ textarea {
   color: var(--ink-soft);
 }
 
-input,
-textarea {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
-  background: #fff;
-  font-weight: 400;
-  color: var(--ink);
-  width: 100%;
-}
+@layer base {
+  input,
+  textarea {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.6rem 0.75rem;
+    background: #fff;
+    font-weight: 400;
+    color: var(--ink);
+    width: 100%;
+  }
 
-input:focus,
-textarea:focus {
-  outline: 2px solid rgba(194, 65, 12, 0.35);
-  border-color: var(--accent);
-}
+  input:focus,
+  textarea:focus {
+    outline: 2px solid rgba(194, 65, 12, 0.35);
+    border-color: var(--accent);
+  }
 
-textarea {
-  resize: vertical;
+  textarea {
+    resize: vertical;
+  }
 }
 
 .brand-mark {
@@ -160,18 +165,20 @@ textarea {
   opacity: 0.85;
 }
 
-button {
-  cursor: pointer;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.55rem 0.9rem;
-  background: transparent;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
+@layer base {
+  button {
+    cursor: pointer;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    padding: 0.55rem 0.9rem;
+    background: transparent;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
 
-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+  button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
 }
 
 button.primary {
@@ -836,46 +843,48 @@ button.ghost:hover:not(:disabled) {
 }
 
 /* Cursor-follow magnetic + spotlight on all buttons */
-button {
-  position: relative;
-  overflow: hidden;
-  transform: translate3d(var(--tx, 0), var(--ty, 0), 0);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-}
+@layer base {
+  button {
+    position: relative;
+    overflow: hidden;
+    transform: translate3d(var(--tx, 0), var(--ty, 0), 0);
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
 
-button.primary,
-button.decision {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-}
+  button.primary,
+  button.decision {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+  }
 
-button::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(194, 65, 12, 0.1), transparent 70%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-}
+  button::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(194, 65, 12, 0.1), transparent 70%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
 
-button.primary::after,
-button.filter.active::after,
-button.decision-verified::after,
-button.decision-needs_information::after,
-button.decision-rejected::after {
-  background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.26), transparent 70%);
-}
+  button.primary::after,
+  button.filter.active::after,
+  button.decision-verified::after,
+  button.decision-needs_information::after,
+  button.decision-rejected::after {
+    background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.26), transparent 70%);
+  }
 
-button:hover:not(:disabled)::after {
-  opacity: 1;
-}
+  button:hover:not(:disabled)::after {
+    opacity: 1;
+  }
 
-button:focus-visible {
-  outline: 2px solid rgba(194, 65, 12, 0.55);
-  outline-offset: 2px;
+  button:focus-visible {
+    outline: 2px solid rgba(194, 65, 12, 0.55);
+    outline-offset: 2px;
+  }
 }
 
 /* Telegram-style empty tab animation */
@@ -1054,4 +1063,208 @@ button:focus-visible {
     animation: none;
     transition: none;
   }
+}
+
+/* Reviewer voice assist */
+.voice-assist {
+  margin-top: 1.25rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbf7ef;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.voice-assist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.voice-assist-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.voice-assist-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.voice-assist input[type='checkbox'] {
+  width: auto;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.voice-notice {
+  margin-top: 0;
+}
+
+.voice-notice code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+}
+
+.voice-messages {
+  height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  overflow: hidden;
+}
+
+.voice-conversation {
+  flex: 1;
+  min-height: 0;
+}
+
+.voice-conversation-content {
+  padding: 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 100%;
+}
+
+.voice-empty {
+  padding: 0.75rem;
+  gap: 0.35rem;
+}
+
+.voice-empty h3 {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: 0.95rem;
+}
+
+.voice-msg {
+  max-width: 92%;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  font-size: 0.87rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.voice-msg p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.voice-msg.reviewer {
+  align-self: flex-end;
+  background: var(--ink);
+  color: #fff;
+  border-bottom-right-radius: 2px;
+}
+
+.voice-msg.assistant {
+  align-self: flex-start;
+  background: var(--green-soft);
+  border-bottom-left-radius: 2px;
+}
+
+.voice-thinking {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.voice-msg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.voice-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.72rem;
+  border: 1px solid rgba(27, 36, 32, 0.15);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--ink);
+}
+
+.voice-mini:hover:not(:disabled) {
+  background: #fff;
+}
+
+.voice-assist-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.voice-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  padding: 0.4rem 0.6rem;
+}
+
+.voice-ask-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.voice-ask-row > input {
+  flex: 1 1 160px;
+  min-width: 0;
+  width: auto;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.88rem;
+}
+
+.voice-ask-row .voice-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  padding: 0.45rem 0.7rem;
+}
+
+.voice-note-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.voice-note-row > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.voice-safety {
+  line-height: 1.45;
+}
+
+.voice-assist button::after {
+  display: none;
+}
+
+.voice-assist button {
+  transform: none;
 }
