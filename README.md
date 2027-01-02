@@ -196,7 +196,7 @@ The image builds the reviewer UI, runs Alembic on start, then serves the API and
 - **Reviewer auth**: one reviewer account with a signed bearer token is sufficient for the hackathon; no user table or password reset. The default dev token secret is rejected in production.
 - **Rate limits**: stored in process memory (single worker); restart clears counters.
 - **Styling**: plain CSS for the base UI plus utilities-only Tailwind (no preflight) required by the vendored ElevenLabs UI components, so the existing visual language is preserved.
-- **Voice assistant**: optional and gated by `ELEVENLABS_API_KEY`; works without it for deterministic summaries/correlations and (when `LLM_API_KEY` is set) Groq summaries and typed questions, but live microphone/TTS need the key. It is single-reviewer, per-process rate-limited, and does not persist conversation history beyond appended note text.
+- **Voice assistant**: optional and gated by `ELEVENLABS_API_KEY`; works without it for deterministic summaries/correlations and (when `LLM_API_KEY` is set) Groq summaries and typed questions, but live microphone/TTS need the key. TTS audio is cached in-process by voice, model and exact answer text (64-entry LRU, cleared on restart); it is not persisted to disk. The assistant is single-reviewer, per-process rate-limited, and does not persist conversation history beyond appended note text.
 
 ## Attribution
 

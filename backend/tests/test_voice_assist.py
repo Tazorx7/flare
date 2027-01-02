@@ -1,3 +1,7 @@
+import asyncio
+
+import httpx
+
 from app.config import settings
 from app.reviewer_assist import MAX_CONTEXT_CHARS, build_context
 from app.voice import elevenlabs
@@ -131,6 +135,34 @@ def test_speak_endpoint(client, auth_headers, monkeypatch):
         client.post("/api/voice/speak", json={"text": "hi"}, headers=auth_headers).status_code
         == 502
     )
+
+
+def test_synthesize_speech_caches_audio_and_respects_voice(monkeypatch):
+    calls: list[str] = []
+
+    async def fake_post(path, **kwargs):
+        text = kwargs["json_body"]["text"]
+        calls.append(text)
+        return httpx.Response(200, content=("mp3-" + text).encode())
+
+    monkeypatch.setattr(elevenlabs, "_post", fake_post)
+    monkeypatch.setattr(settings, "elevenlabs_voice_id", "voice-a")
+    monkeypatch.setattr(settings, "elevenlabs_tts_model", "test-model")
+    elevenlabs._audio_cache.clear()
+    try:
+        first = asyncio.run(elevenlabs.synthesize_speech("hello"))
+        second = asyncio.run(elevenlabs.synthesize_speech("hello"))
+        other = asyncio.run(elevenlabs.synthesize_speech("other"))
+        assert first == second == b"mp3-hello"
+        assert other == b"mp3-other"
+        assert calls == ["hello", "other"]
+
+        monkeypatch.setattr(settings, "elevenlabs_voice_id", "voice-b")
+        other_voice = asyncio.run(elevenlabs.synthesize_speech("hello"))
+        assert other_voice == b"mp3-hello"
+        assert calls == ["hello", "other", "hello"]
+    finally:
+        elevenlabs._audio_cache.clear()
 
 
 def test_assist_summary_and_correlate_are_read_only(client, auth_headers):

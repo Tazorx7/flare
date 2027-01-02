@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from collections import OrderedDict
+from threading import Lock
 from urllib.parse import quote
 
 import httpx
@@ -13,6 +16,9 @@ logger = logging.getLogger("flare.elevenlabs")
 
 API_BASE = "https://api.elevenlabs.io"
 TIMEOUT_SECONDS = 20.0
+_AUDIO_CACHE_MAX_ITEMS = 64
+_audio_cache: OrderedDict[str, bytes] = OrderedDict()
+_audio_cache_lock = Lock()
 
 
 class ElevenLabsError(RuntimeError):
@@ -61,11 +67,40 @@ async def create_scribe_token() -> str:
     return token
 
 
+def _audio_cache_key(text: str, voice_id: str) -> str:
+    raw = f"{voice_id}\x00{settings.elevenlabs_tts_model}\x00{text}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _cached_audio(key: str) -> bytes | None:
+    with _audio_cache_lock:
+        audio = _audio_cache.get(key)
+        if audio is not None:
+            _audio_cache.move_to_end(key)
+        return audio
+
+
+def _store_audio(key: str, audio: bytes) -> None:
+    with _audio_cache_lock:
+        _audio_cache[key] = audio
+        _audio_cache.move_to_end(key)
+        while len(_audio_cache) > _AUDIO_CACHE_MAX_ITEMS:
+            _audio_cache.popitem(last=False)
+
+
 async def synthesize_speech(text: str) -> bytes:
     """Render text with the configured voice (Siren by default) as MP3 audio."""
-    voice_id = quote(settings.elevenlabs_voice_id.strip(), safe="")
+    # shortcut: in-process LRU cache, cleared on restart; move to shared storage
+    # if running multiple API workers or needing audio across deploys.
+    voice_id = settings.elevenlabs_voice_id.strip()
+    cache_key = _audio_cache_key(text, voice_id)
+    cached = _cached_audio(cache_key)
+    if cached is not None:
+        return cached
+
+    encoded_voice = quote(voice_id, safe="")
     response = await _post(
-        f"/v1/text-to-speech/{voice_id}",
+        f"/v1/text-to-speech/{encoded_voice}",
         json_body={"text": text, "model_id": settings.elevenlabs_tts_model},
         params={"output_format": "mp3_44100_128"},
     )
@@ -75,4 +110,5 @@ async def synthesize_speech(text: str) -> bytes:
     audio = response.content
     if not audio:
         raise ElevenLabsError("speech synthesis returned empty audio")
+    _store_audio(cache_key, audio)
     return audio
