@@ -188,6 +188,44 @@ def test_assist_summary_and_correlate_are_read_only(client, auth_headers):
     )
 
 
+def test_assist_summary_uses_llm_and_falls_back(client, auth_headers, monkeypatch):
+    incident = _create_incident(client, auth_headers)
+    incident_id = incident["id"]
+    monkeypatch.setattr(settings, "llm_api_key", "test-llm-key")
+    monkeypatch.setattr(settings, "llm_mode", "auto")
+    captured: dict = {}
+
+    async def fake_complete(messages):
+        captured["messages"] = messages
+        return "Siren summary from Groq."
+
+    monkeypatch.setattr("app.reviewer_assist._complete", fake_complete)
+    summary = client.post(
+        f"/api/incidents/{incident_id}/assist", json={"mode": "summary"}, headers=auth_headers
+    )
+    assert summary.status_code == 200
+    assert summary.json()["answer"] == "Siren summary from Groq."
+    assert incident["reference"] in captured["messages"][1]["content"]
+    assert "Summarize this report" in captured["messages"][1]["content"]
+    assert "Never verify, reject" in captured["messages"][0]["content"]
+
+    async def failing_complete(messages):
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr("app.reviewer_assist._complete", failing_complete)
+    fallback = client.post(
+        f"/api/incidents/{incident_id}/assist", json={"mode": "summary"}, headers=auth_headers
+    )
+    assert fallback.status_code == 200
+    answer = fallback.json()["answer"]
+    assert incident["reference"] in answer
+    assert "brown near the bridge" in answer
+
+    detail = client.get(f"/api/incidents/{incident_id}", headers=auth_headers).json()
+    assert detail["status"] == "PENDING_REVIEW"
+    assert detail["review_actions"] == []
+
+
 def test_assist_question_validation_and_llm_path(client, auth_headers, monkeypatch):
     incident = _create_incident(client, auth_headers)
     incident_id = incident["id"]

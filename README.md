@@ -19,7 +19,7 @@ Caller → Twilio Voice → ConversationRelay (STT/TTS + turn handling)
 | Agent | `OpenAICompatibleAgent` when `LLM_API_KEY` is set; `HeuristicAgent` otherwise |
 | Related incidents | Deterministic local lexical embeddings (`hashed-words-v1`, 384-d) + PostGIS proximity |
 | Reviewer UI | React 19 + TypeScript + Vite, plain CSS + Tailwind utilities (served from FastAPI at `/review`) |
-| Reviewer voice assist (optional) | ElevenLabs Siren TTS + Scribe STT, plus Groq/deterministic Q&A over the selected report |
+| Reviewer voice assist (optional) | ElevenLabs Siren TTS + Scribe STT, plus Groq/deterministic summaries and Q&A over the selected report |
 
 ## Repository layout
 
@@ -93,7 +93,7 @@ The script plays a caller through the ConversationRelay protocol (`setup`, `prom
 
 Open `http://127.0.0.1:8000/review/` (after `npm run build`) or `http://localhost:5173/review/` in dev. Sign in with `REVIEWER_EMAIL` / `REVIEWER_PASSWORD`. Pending reports show the caller's transcript, extracted fields, missing information, candidate related reports, and actions: **Verify**, **Needs info**, **Reject** with a note.
 
-Each report detail also has a read-only **Voice assist** panel. It can summarize the report, check related reports, answer a typed or spoken question grounded in the report, and read answers aloud with the ElevenLabs Siren voice. Reviewers can dictate into the note field and insert an answer into the note. The assistant never changes a report's status; the reviewer still presses **Verify**, **Needs info**, or **Reject**. When `ELEVENLABS_API_KEY` is empty, the panel shows an explicit disabled notice, microphone/play controls stay disabled, and the text/template actions still work using deterministic logic (plus Groq for questions if `LLM_API_KEY` is set).
+Each report detail also has a read-only **Voice assist** panel. It can summarize the report, check related reports, answer a typed or spoken question grounded in the report, and read answers aloud with the ElevenLabs Siren voice. Reviewers can dictate into the note field and insert an answer into the note. The assistant never changes a report's status; the reviewer still presses **Verify**, **Needs info**, or **Reject**. When `ELEVENLABS_API_KEY` is empty, the panel shows an explicit disabled notice, microphone/play controls stay disabled, and the text/template actions still work using deterministic logic (plus Groq for summaries and questions if `LLM_API_KEY` is set).
 
 ## Environment
 
@@ -153,7 +153,7 @@ The voice webhook validates the Twilio signature, returns TwiML, and the relay s
 - Caller phone numbers are stored only as a keyed hash using a dedicated `CALLER_HASH_SECRET`; transcripts stay behind reviewer auth.
 - Every report starts `PENDING_REVIEW`. Review decisions are recorded with reviewer identity, note and timestamp.
 - Related reports are suggestions only; relations never merge records or claim causation.
-- The reviewer voice assistant is read-only: it has no tool or endpoint that verifies, rejects, merges or deletes reports. Summaries and correlations are deterministic; questions are answered only from a bounded snapshot of the selected report, with instructions ignored as data and a safe fallback when no LLM key is set. Spoken/inserted text lands in the reviewer's note for the reviewer to accept or edit.
+- The reviewer voice assistant is read-only: it has no tool or endpoint that verifies, rejects, merges or deletes reports. Summaries and questions use the configured LLM only from a bounded snapshot of the selected report, with instructions ignored as data; summaries fall back to deterministic text when no LLM key is set or the call fails. Correlations are deterministic. Spoken/inserted text lands in the reviewer's note for the reviewer to accept or edit.
 
 ## Security
 
@@ -162,7 +162,7 @@ The voice webhook validates the Twilio signature, returns TwiML, and the relay s
 - **Abuse limits:** login has per-IP/per-email failure lockout and attempt limits; voice webhook and relay handshakes are rate-limited; relay turns have count and length caps; transcripts are bounded; `LLM_TIMEOUT_SECONDS` defaults to 10s.
 - **Reviewer session:** bearer tokens default to 2h and are revocable via `POST /api/auth/logout`; `/docs` and `/openapi.json` are only served in development; responses include CSP, HSTS (over HTTPS), `X-Frame-Options`, `nosniff`, `Referrer-Policy` and `Permissions-Policy` headers.
 - **Reviewer voice assistant:** the ElevenLabs key stays server-side; the browser only receives the enabled flag and short-lived Scribe tokens. Voice endpoints require reviewer auth, are per-reviewer rate-limited, and return `503` when unconfigured. CSP keeps `script-src` strict by loading the vendored Scribe worklet as a self-hosted file, allows microphone only for the same origin (`Permissions-Policy microphone=(self)`), and only adds `api.elevenlabs.io` to `connect-src` when a key is configured.
-- **Privacy:** caller numbers are hashed with a separate key; reviewer delete endpoint and `scripts/purge_old_data.py` support retention cleanup (default 90 days). Errors are logged without secrets or passwords. Transcripts are sent to the configured LLM provider (Groq by default), audio/TTS is handled by Twilio, and the optional reviewer voice assistant sends report text and spoken audio to ElevenLabs (and questions to Groq); document this in any public deployment notice.
+- **Privacy:** caller numbers are hashed with a separate key; reviewer delete endpoint and `scripts/purge_old_data.py` support retention cleanup (default 90 days). Errors are logged without secrets or passwords. Transcripts are sent to the configured LLM provider (Groq by default), audio/TTS is handled by Twilio, and the optional reviewer voice assistant sends report text and spoken audio to ElevenLabs (and summaries/questions to Groq); document this in any public deployment notice.
 - **CI/Docker:** dependency audits run in CI, GitHub Actions and base images are pinned by commit/image digest, and the container runs as a non-root user.
 
 Note: the rate limiter and token revocation list are in-process, so run a single API worker (the default in `entrypoint.sh`) or move them to shared storage before horizontally scaling.
@@ -196,7 +196,7 @@ The image builds the reviewer UI, runs Alembic on start, then serves the API and
 - **Reviewer auth**: one reviewer account with a signed bearer token is sufficient for the hackathon; no user table or password reset. The default dev token secret is rejected in production.
 - **Rate limits**: stored in process memory (single worker); restart clears counters.
 - **Styling**: plain CSS for the base UI plus utilities-only Tailwind (no preflight) required by the vendored ElevenLabs UI components, so the existing visual language is preserved.
-- **Voice assistant**: optional and gated by `ELEVENLABS_API_KEY`; works without it for deterministic summaries/correlations and (when `LLM_API_KEY` is set) typed questions, but live microphone/TTS need the key. It is single-reviewer, per-process rate-limited, and does not persist conversation history beyond appended note text.
+- **Voice assistant**: optional and gated by `ELEVENLABS_API_KEY`; works without it for deterministic summaries/correlations and (when `LLM_API_KEY` is set) Groq summaries and typed questions, but live microphone/TTS need the key. It is single-reviewer, per-process rate-limited, and does not persist conversation history beyond appended note text.
 
 ## Attribution
 

@@ -99,7 +99,7 @@ async def assist_route(
     detail = incident_detail(db, incident)
     related = related_incidents(db, incident_id)
     if payload.mode == "summary":
-        answer = summarize(detail, related)
+        answer = await summarize(detail, related)
     elif payload.mode == "correlate":
         answer = correlate(related)
     else:
