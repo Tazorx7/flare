@@ -10,6 +10,7 @@ os.environ["TWILIO_VALIDATE_SIGNATURE"] = "false"
 os.environ["REVIEWER_EMAIL"] = "reviewer@test.local"
 os.environ["REVIEWER_PASSWORD"] = "test-password"
 os.environ["REVIEWER_TOKEN_SECRET"] = "test-secret"
+os.environ["ELEVENLABS_API_KEY"] = ""
 
 import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402
