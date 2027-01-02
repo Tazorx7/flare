@@ -38,13 +38,14 @@ backend/
     services.py     # sessions, incidents, review, relations
     intelligence.py # embeddings and related-incident scoring
     reviewer_assist.py # read-only summary/correlate + grounded Q&A for reviewers
-    voice/elevenlabs.py # server-side Scribe token + Siren TTS (optional)
+    voice/elevenlabs.py # server-side Scribe token + cached Siren TTS (optional)
     main.py         # app wiring + CSP + /review static mount
   tests/            # tools, heuristic, security, API, relay flow, voice assist
   Dockerfile
 frontend/           # reviewer UI (login, queue, detail, review actions)
   src/components/elevenlabs-ui/ # vendored ElevenLabs UI components (MIT)
   src/VoiceAssist.tsx # optional voice assistant panel (lazy-loaded)
+  public/elevenlabs-worklets/ # self-hosted Scribe audio worklet (strict CSP)
 scripts/            # local ConversationRelay call simulator
 .github/workflows/  # CI: backend lint + tests, frontend build
 docker-compose.yml
@@ -93,7 +94,7 @@ The script plays a caller through the ConversationRelay protocol (`setup`, `prom
 
 Open `http://127.0.0.1:8000/review/` (after `npm run build`) or `http://localhost:5173/review/` in dev. Sign in with `REVIEWER_EMAIL` / `REVIEWER_PASSWORD`. Pending reports show the caller's transcript, extracted fields, missing information, candidate related reports, and actions: **Verify**, **Needs info**, **Reject** with a note.
 
-Each report detail also has a read-only **Voice assist** panel. It can summarize the report, check related reports, answer a typed or spoken question grounded in the report, and read answers aloud with the ElevenLabs Siren voice. Reviewers can dictate into the note field and insert an answer into the note. The assistant never changes a report's status; the reviewer still presses **Verify**, **Needs info**, or **Reject**. When `ELEVENLABS_API_KEY` is empty, the panel shows an explicit disabled notice, microphone/play controls stay disabled, and the text/template actions still work using deterministic logic (plus Groq for summaries and questions if `LLM_API_KEY` is set).
+Each report detail also has a read-only **Voice assist** panel. It can summarize the report, check related reports, answer a typed or spoken question grounded in the report, and read answers aloud with the ElevenLabs Siren voice. Summaries and typed questions use the configured LLM (Groq by default) with deterministic fallbacks; correlations are deterministic. Reviewers can dictate into the note field and insert an answer into the note. Spoken Siren audio is cached in-process by voice, model and exact answer text (64-entry LRU), so replaying the same answer skips the ElevenLabs call. The assistant never changes a report's status; the reviewer still presses **Verify**, **Needs info**, or **Reject**. When `ELEVENLABS_API_KEY` is empty, the panel shows an explicit disabled notice, microphone/play controls stay disabled, and text actions still work (with Groq summaries/questions if `LLM_API_KEY` is set).
 
 ## Environment
 
@@ -109,7 +110,7 @@ All variables are documented in `.env.example`. Key ones:
 | `WELCOME_GREETING` | Optional override for the static greeting played when a call connects |
 | `ELEVENLABS_API_KEY` | Optional reviewer voice assistant key (Siren TTS + Scribe STT); empty disables voice controls with a clear notice |
 | `ELEVENLABS_VOICE_ID`, `ELEVENLABS_TTS_MODEL`, `ELEVENLABS_STT_MODEL` | Optional voice/model overrides; default Siren `eXpIbVcVbLo8ZJQDlDnl`, `eleven_flash_v2_5`, `scribe_v2_realtime` |
-| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference; leave key empty for local fallback |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TIMEOUT_SECONDS`, `LLM_MODE` | OpenAI-compatible inference for the call agent and reviewer summaries/questions; empty uses deterministic call/summary fallbacks and disables AI Q&A |
 | `REVIEWER_EMAIL`, `REVIEWER_PASSWORD`, `REVIEWER_TOKEN_SECRET`, `REVIEWER_TOKEN_TTL_SECONDS` | Single-reviewer auth |
 | `CALLER_HASH_SECRET` | Separate HMAC key for caller phone hashes (never reuse the token secret) |
 | `DATA_RETENTION_DAYS` | Retention window for `scripts/purge_old_data.py` (default 90) |
@@ -142,7 +143,7 @@ The voice webhook validates the Twilio signature, returns TwiML, and the relay s
 | `POST` | `/api/incidents/{id}/assist` | reviewer | Read-only `summary` / `correlate` / `question` about one report (rate-limited) |
 | `GET` | `/api/voice/status` | reviewer | Whether the optional voice assistant is configured (no secrets) |
 | `POST` | `/api/voice/scribe-token` | reviewer | Short-lived single-use Scribe realtime token (503 when unconfigured, rate-limited) |
-| `POST` | `/api/voice/speak` | reviewer | Siren TTS audio for a short answer (503 when unconfigured, rate-limited) |
+| `POST` | `/api/voice/speak` | reviewer | Siren TTS audio for a short answer, cached in-process by voice/model/text (503 when unconfigured, rate-limited) |
 
 ## Guardrails
 
