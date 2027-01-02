@@ -125,6 +125,33 @@ All variables are documented in `.env.example`. Key ones:
 
 The voice webhook validates the Twilio signature, returns TwiML, and the relay socket handles `setup`, `prompt`, `interrupt` and close events. Interrupted assistant turns are cancelled and any already-spoken partial text is stored with `interrupted: true`. Retries reuse the proposal idempotency key, so a caller can never create duplicate incidents from the same confirmed summary.
 
+## Costs & free tiers
+
+Pricing below is for the **US** and was checked on January 2, 2027. Providers change prices and free-tier limits; verify the linked pages and your provider consoles before buying credits.
+
+| Component | Published price | Free tier | Notes |
+|---|---|---|---|
+| Twilio US local number | **$1.15 / month** | First month free after upgrading; trial numbers are shared and cannot be kept | Toll-free is $2.15/month. No SMS/10DLC registration is needed for this project |
+| Twilio inbound US local voice | **$0.0085 / minute** | 75 trial voice minutes; 75 post-upgrade voice minutes | Outbound US local is $0.0140/min. Trial accounts cannot use `<ConversationRelay>` |
+| Twilio ConversationRelay | **$0.07 / minute** plus the voice leg | 30 post-upgrade ConversationRelay units | Twilio handles real-time STT/TTS in the call. If your Console also meters premium TTS characters, Twilio lists Generative TTS at $0.0130/100 characters |
+| ElevenLabs reviewer TTS (Siren, `eleven_flash_v2_5`) | **$0.04 / 1,000 characters** | Free API plan includes 20,000 Turbo-class characters/month (10,000 v4/v3 characters) | Used only by the reviewer Voice assist panel (`ELEVENLABS_API_KEY`). The Twilio call uses Twilio's ElevenLabs integration, not this key. Free cannot access Voice Library voices through the API and has no commercial license; if Siren is not free-eligible, budget **Starter $6/month** (often $1 first month) |
+| ElevenLabs Scribe realtime STT (reviewer dictation) | **$0.22 / hour** | 2.5 hours realtime/month on Free | Billed per second with no minimum |
+| Groq `openai/gpt-oss-20b` | **$0.17 / 1M input tokens**, **$0.36 / 1M output tokens** | Free limits: **10 RPM, 100 requests/day, 8K TPM, 200K tokens/day** | No monthly fee on Developer plan; paid limits are higher. If no key or a call fails, Flare falls back to deterministic summaries/call logic |
+| Public HTTPS/WSS + Postgres (demo) | Free tunnel + local Postgres = **$0** | Cloudflare Tunnel/ngrok free tier; managed Postgres free tiers exist | Hosted reviewer access may need a free-tier PaaS or a small VPS (~$5–$7/month; provider-dependent) |
+
+### Example hackathon spend
+
+Assumes inbound US local calls of **2 minutes** each and paid rates after any free units:
+
+- **One 2-minute call:** $0.017 voice leg + $0.14 ConversationRelay = **$0.16** (plus the $1.15/month number, free the first month after upgrade).
+- **30 two-minute calls (60 minutes):** $0.51 voice + $4.20 ConversationRelay = **$4.71**, plus $1.15 number = **$5.86** (first-month number discount: **$4.71**).
+- **Reviewer voice sample (50 answers × ~400 characters):** 20,000 characters × $0.04/1k = **$0.80** TTS; 20 minutes of Scribe realtime = **$0.07**. Both fit inside the Free plan quotas if Siren is free-eligible.
+- **Groq sample (60 calls × 10 turns × ~2,000 input + 200 output tokens):** ~1.2M input + 0.12M output ≈ **$0.25** paid; the Free plan's 100 requests/day cap is easy to hit while rehearsing, so use deterministic fallback or the Developer plan for a busy demo day.
+- **Practical budget:** **$0–$5** if Twilio's first-month/free units, ElevenLabs Free and Groq Free cover the demo; **~$6–$12** if you pay for an ElevenLabs Starter month and modest overages. Keep a card on file for Twilio; the trial cannot run ConversationRelay.
+- **Hackathon promo code:** Twilio Voice AI Hackathon entrants can request one **$25 Twilio promo code** (request by January 22, 2027, 12:00 pm PT; code expires January 25, 2027, 5:00 pm PT). It applies only to Twilio services and requires an active account in good standing; credits are subject to Twilio Credit Terms and availability. It covers the demo estimate above with headroom, but request early and do not rely on it arriving before testing.
+
+Sources: [Twilio US voice pricing](https://www.twilio.com/en-us/voice/pricing/us), [Twilio trial allocations](https://www.twilio.com/docs/usage/trials), [Twilio trial TwiML restrictions](https://www.twilio.com/docs/usage/trials/try-out-voice), [ConversationRelay pricing](https://www.twilio.com/en-us/products/conversational-ai/pricing), [ElevenLabs API pricing](https://elevenlabs.io/pricing/api), [Groq rate limits](https://console.groq.com/docs/rate-limits), [Groq model pricing](https://console.groq.com/docs/models), [hackathon promo code rules](https://twilio.devpost.com/rules).
+
 ## API
 
 | Method | Path | Auth | Purpose |
